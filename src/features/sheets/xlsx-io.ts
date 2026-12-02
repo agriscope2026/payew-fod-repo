@@ -7,6 +7,8 @@ import {
   cellKey,
   DEFAULT_COL_WIDTH,
   getCell,
+  hiddenSets,
+  listFor,
   MAX_COLS,
   MAX_ROWS,
   newId,
@@ -31,6 +33,16 @@ const utcSerial = (d: Date) => (d.getTime() - EXCEL_EPOCH) / 86400000
 const hex = (argb: string | undefined) => {
   if (!argb || argb.length < 6) return undefined
   return `#${argb.slice(-6).toLowerCase()}`
+}
+
+/** The text of a value that may be plain, rich (formatted runs) or a link. */
+function plainText(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value !== 'object') return String(value)
+  const o = value as { richText?: { text: string }[]; text?: unknown }
+  if (Array.isArray(o.richText)) return o.richText.map((t) => t.text).join('')
+  if (o.text !== undefined) return plainText(o.text)
+  return ''
 }
 
 /** Builds a sheet from cells read out of a file (1-based rows and columns). */
@@ -85,9 +97,12 @@ async function readWithExcelJS(data: ArrayBuffer): Promise<UploadedTab[]> {
     const rows = ws.actualRowCount ? ws.rowCount : 0
     const cols = ws.actualColumnCount ? ws.columnCount : 0
     const widths: (number | undefined)[] = []
+    const hiddenCols: number[] = []
+    const hiddenRows: number[] = []
     for (let c = 1; c <= Math.min(cols, MAX_COLS); c++) {
       const w = ws.getColumn(c).width
       widths.push(w ? w * 7 + 5 : undefined)
+      if (ws.getColumn(c).hidden) hiddenCols.push(c - 1)
     }
     const heights: (number | undefined)[] = []
     const merges = ((ws.model as { merges?: string[] }).merges ?? []).flatMap(
@@ -106,6 +121,7 @@ async function readWithExcelJS(data: ArrayBuffer): Promise<UploadedTab[]> {
         ws.eachRow({ includeEmpty: false }, (row, rn) => {
           if (rn > MAX_ROWS) return
           if (row.height) heights[rn - 1] = (row.height * 4) / 3
+          if (row.hidden) hiddenRows.push(rn - 1)
           row.eachCell({ includeEmpty: false }, (cell, cn) => {
             if (cn > MAX_COLS) return
             // ExcelJS repeats a merged cell's value in every cell it covers; keep the first.
@@ -118,12 +134,13 @@ async function readWithExcelJS(data: ArrayBuffer): Promise<UploadedTab[]> {
             else if (value && typeof value === 'object') {
               const o = value as {
                 richText?: { text: string }[]
-                text?: string
+                text?: unknown
                 error?: string
                 result?: unknown
               }
-              if (o.richText) out.v = o.richText.map((t) => t.text).join('')
-              else if (o.text !== undefined) out.v = String(o.text)
+              if (o.richText) out.v = plainText(o)
+              // A link's text may itself be formatted (rich) text.
+              else if (o.text !== undefined) out.v = plainText(o.text)
               else if (o.error) out.v = o.error
             } else if (value !== null && value !== undefined) {
               out.v = value as string | number | boolean
@@ -137,7 +154,11 @@ async function readWithExcelJS(data: ArrayBuffer): Promise<UploadedTab[]> {
       },
       { widths, heights, merges, freeze },
     )
-    return { name: ws.name, hidden: ws.state !== 'visible', ...built }
+    const sheet = built.sheet
+    const rowIds = hiddenRows.flatMap((r) => sheet.rows[r]?.id ?? [])
+    const colIds = hiddenCols.flatMap((c) => sheet.cols[c]?.id ?? [])
+    if (rowIds.length || colIds.length) sheet.hidden = { rows: rowIds, cols: colIds }
+    return { name: ws.name, hidden: ws.state !== 'visible', ...built, sheet }
   })
 }
 
@@ -259,6 +280,10 @@ export interface ExportInput {
   fileName: string
   /** The DA seal as PNG; downloadXlsx loads it. */
   logo?: ArrayBuffer | null
+  /** Outline level per row (0 a phase, 1 an activity, 2 below it), for Excel's grouping. */
+  outline?: (number | null)[]
+  /** More tabs in the same workbook, e.g. the Savings beside the WFP. */
+  more?: Omit<ExportInput, 'fileName' | 'logo' | 'more'>[]
 }
 
 /** Last row and column with content, so empty starter rows aren't exported. */
@@ -285,12 +310,27 @@ function usedSize(sheet: Sheet) {
 }
 
 export async function buildXlsx(input: ExportInput): Promise<ArrayBuffer> {
-  const { sheet, sheetName, evaluator, title, subtitle, logo } = input
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
   wb.creator = 'PAYEW · Department of Agriculture'
   wb.created = new Date()
+  // Formulas between tabs of the same workbook stay formulas.
+  const tabs = [input, ...(input.more ?? [])].map((t) => t.sheetName.slice(0, 31))
+  addWorksheet(wb, input, input.logo ?? null, tabs)
+  for (const more of input.more ?? []) addWorksheet(wb, more, input.logo ?? null, tabs)
+  return wb.xlsx.writeBuffer() as Promise<ArrayBuffer>
+}
 
+/** Blank rows below the data that still get the dropdowns, for typing in Excel. */
+const SPARE_ROWS = 100
+
+function addWorksheet(
+  wb: ExcelJSType.Workbook,
+  input: Omit<ExportInput, 'fileName' | 'logo' | 'more'>,
+  logo: ArrayBuffer | null,
+  tabs: string[],
+) {
+  const { sheet, sheetName, evaluator, title, subtitle, outline } = input
   const OFFSET = 7
   const { rows, cols } = usedSize(sheet)
   const lastCol = Math.max(cols, 1)
@@ -353,7 +393,7 @@ export async function buildXlsx(input: ExportInput): Promise<ArrayBuffer> {
   }
   ws.getRow(7).height = 8
   if (logo) {
-    const image = wb.addImage({ buffer: logo, extension: 'png' })
+    const image = wb.addImage({ buffer: logo, extension: 'png' } as ExcelJSType.Image)
     ws.addImage(image, {
       tl: { col: 0.15, row: 0.2 },
       ext: { width: 96, height: 96 },
@@ -362,16 +402,25 @@ export async function buildXlsx(input: ExportInput): Promise<ArrayBuffer> {
   }
 
   const ownName = sheetName
-  // Formulas move down by the title rows; formulas into other sheets are written as values.
+  const tabOf = (name: string | undefined) =>
+    name === undefined ? ownName : tabs.find((t) => t.toLowerCase() === name.toLowerCase())
+  // Formulas move down by the title rows, in every tab. Formulas into sheets that are
+  // not in this workbook are written as their values.
   const exportFormula = (f: string) => {
-    let other = false
+    let outside = false
     rewriteRefs(f, (ref) => {
-      if (ref.sheet && ref.sheet.toLowerCase() !== ownName.toLowerCase()) other = true
+      if (tabOf(ref.sheet) === undefined) outside = true
       return ref
     })
-    if (other) return null
-    const shifted = shiftFormula(f, 'row', 0, OFFSET, ownName, true)
-    return rewriteRefs(shifted, (ref) => ({ ...ref, sheet: undefined }))
+    if (outside) return null
+    let shifted = shiftFormula(f, 'row', 0, OFFSET, ownName, true)
+    for (const t of tabs)
+      if (t.toLowerCase() !== ownName.toLowerCase())
+        shifted = shiftFormula(shifted, 'row', 0, OFFSET, t, false)
+    return rewriteRefs(shifted, (ref) => {
+      const tab = tabOf(ref.sheet)!
+      return { ...ref, sheet: tab.toLowerCase() === ownName.toLowerCase() ? undefined : tab }
+    })
   }
   const toExcel = (v: Scalar, fmt: CellStyle['fmt']): ExcelJSType.CellValue => {
     if (v === null || v === undefined) return null
@@ -479,7 +528,47 @@ export async function buildXlsx(input: ExportInput): Promise<ArrayBuffer> {
     if (m.r >= rows || m.c >= lastCol) continue
     ws.mergeCells(m.r + 1 + OFFSET, m.c + 1, m.r + m.rs + OFFSET, Math.min(m.c + m.cs, lastCol))
   }
-  return wb.xlsx.writeBuffer() as Promise<ArrayBuffer>
+
+  // Dropdowns and checkboxes keep working when the file is edited in Excel.
+  // ExcelJS has range validations, though its types only know per-cell ones.
+  const validations = (
+    ws as unknown as {
+      dataValidations: { add: (range: string, v: ExcelJSType.DataValidation) => void }
+    }
+  ).dataValidations
+  const firstData = OFFSET + headerRows + 1
+  const lastData = OFFSET + rows + SPARE_ROWS
+  for (let c = 0; c < lastCol; c++) {
+    const letter = ws.getColumn(c + 1).letter
+    const list = listFor(sheet, c)
+    let isCheck = false
+    for (let r = headerRows; r < rows && !isCheck; r++)
+      isCheck = typeof getCell(sheet, r, c)?.v === 'boolean'
+    // Excel takes a list as one comma-separated text of at most 255 characters.
+    const choices = list?.filter((x) => !x.includes(',') && !x.includes('"'))
+    const formula = isCheck ? '"✓"' : choices?.length ? `"${choices.join(',')}"` : null
+    if (!formula || formula.length > 255) continue
+    validations.add(`${letter}${firstData}:${letter}${lastData}`, {
+      type: 'list',
+      allowBlank: true,
+      showErrorMessage: !isCheck,
+      errorStyle: 'warning',
+      errorTitle: 'Not in the list',
+      error: 'Pick one of the choices in the dropdown.',
+      formulae: [formula],
+    })
+  }
+
+  // Hidden rows and columns stay hidden; phases and activities become Excel groups.
+  const hidden = hiddenSets(sheet)
+  for (const c of hidden.cols) if (c < lastCol) ws.getColumn(c + 1).hidden = true
+  for (const r of hidden.rows) if (r < rows) ws.getRow(r + 1 + OFFSET).hidden = true
+  if (outline?.length) {
+    ws.properties.outlineProperties = { summaryBelow: false, summaryRight: false }
+    outline.forEach((level, r) => {
+      if (level && r < rows) ws.getRow(r + 1 + OFFSET).outlineLevel = level
+    })
+  }
 }
 
 let logoCache: Promise<ArrayBuffer | null> | null = null

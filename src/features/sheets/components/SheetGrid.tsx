@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/refs -- renderRow builds the cells' event handlers during render;
    the refs are only read inside those handlers, never while rendering. */
 import { ContextMenu } from 'radix-ui'
-import { ChevronDownIcon, ChevronRightIcon, Maximize2Icon } from 'lucide-react'
+import { ChevronDownIcon, ChevronRightIcon, Maximize2Icon, Table2Icon } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -13,6 +13,14 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { formatValue } from '../display'
 import { cellName, colName, isError, type Scalar } from '../formula'
@@ -25,6 +33,7 @@ import {
   editText,
   fillRange,
   getCell,
+  hiddenSets,
   insertCols,
   insertRows,
   listFor,
@@ -39,8 +48,10 @@ import {
   rangeName,
   resizeCol,
   resizeRow,
+  setHidden,
   sortRows,
   typeInto,
+  unhideAll,
   type Clip,
   type Evaluator,
   type NumberFormat,
@@ -90,6 +101,13 @@ export interface SheetGridProps {
   onTotalCard?: (c: number) => void
   /** Keyboard shortcuts for formatting, handled by the toolbar's owner. */
   onFormatKey?: (key: 'b' | 'i' | 'u') => void
+  /** Other tabs of the workbook, to pick cells from while writing a formula. */
+  pickSources?: { name: string; sheet: Sheet }[]
+  /**
+   * Fit the grid to the window, so its bottom (scrollbar and totals) is on screen
+   * without scrolling the page. Off for grids inside dialogs.
+   */
+  fit?: boolean
 }
 
 /** Excel-like sheet grid with a formula bar and a status bar. */
@@ -111,12 +129,26 @@ export function SheetGrid({
   onToggleRow,
   onTotalCard,
   onFormatKey,
+  pickSources,
+  fit = true,
 }: SheetGridProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<HTMLTextAreaElement>(null)
   const barRef = useRef<HTMLTextAreaElement>(null)
   const clipRef = useRef<{ text: string; clip: Clip; cut: Range | null } | null>(null)
   const [edit, setEdit] = useState<Edit | null>(null)
+  // Picking cells on another tab for the formula being written, as in Excel.
+  const pickingRef = useRef(false)
+  const [pick, setPick] = useState<{
+    source: { name: string; sheet: Sheet }
+    start: number
+    end: number
+    from: 'cell' | 'bar'
+  } | null>(null)
+  const [pickSel, setPickSel] = useState<Selection>({
+    anchor: { r: 0, c: 0 },
+    focus: { r: 0, c: 0 },
+  })
   const [scroll, setScroll] = useState({ top: 0, height: 600 })
   // True while there is more of the sheet to the right of what is on screen.
   const [moreRight, setMoreRight] = useState(false)
@@ -147,8 +179,15 @@ export function SheetGrid({
   const fr = Math.min(sheet.freeze.rows, rowCount)
   const fc = Math.min(sheet.freeze.cols, colCount)
 
+  // Rows and columns hidden by the user (Hide in the menu), as in Excel.
+  const userHidden = hiddenSets(sheet)
+  const colHidden = (c: number) => userHidden.cols.has(c)
   const widths = sheet.cols.map((c, i) =>
-    resizing?.kind === 'col' && resizing.index === i ? Math.max(24, resizing.now) : c.w,
+    colHidden(i)
+      ? 0
+      : resizing?.kind === 'col' && resizing.index === i
+        ? Math.max(24, resizing.now)
+        : c.w,
   )
   // Rows under a collapsed phase or activity are hidden.
   const hidden: boolean[] = []
@@ -164,6 +203,24 @@ export function SheetGrid({
       under = collapsed.has(row.id) ? level : null
     })
   }
+  for (const r of userHidden.rows) hidden[r] = true
+  /** Shows the run of hidden rows or columns that ends just before `at`. */
+  const unhideBefore = (axis: 'rows' | 'cols', at: number) => {
+    const isHidden = (i: number) =>
+      axis === 'rows' ? userHidden.rows.has(i) : userHidden.cols.has(i)
+    let from = at - 1
+    while (from > 0 && isHidden(from - 1)) from--
+    onChange(setHidden(sheet, axis, from, at - 1, false))
+  }
+  /** Shows the hidden run that starts just after `at` (hidden ones at the very end). */
+  const unhideAfter = (axis: 'rows' | 'cols', at: number) => {
+    const count = axis === 'rows' ? rowCount : colCount
+    onChange(setHidden(sheet, axis, at + 1, count - 1, false))
+  }
+  const lastVisibleCol = (() => {
+    for (let c = colCount - 1; c >= 0; c--) if (!colHidden(c)) return c
+    return -1
+  })()
   const hasChildren = (r: number) => {
     const level = outline?.[r]
     const next = outline?.[r + 1]
@@ -216,6 +273,34 @@ export function SheetGrid({
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+
+  // The grid takes the room left in the window below what is above it, minus what
+  // follows it on the page (status bar, sheet tabs, page padding).
+  const [fitHeight, setFitHeight] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!fit || !el) return
+    const main = el.closest('main') ?? document.body
+    const measure = () => {
+      const box = el.getBoundingClientRect()
+      const top = box.top + window.scrollY
+      let contentBottom = box.bottom
+      for (const child of Array.from(main.children))
+        contentBottom = Math.max(contentBottom, child.getBoundingClientRect().bottom)
+      const padding = parseFloat(getComputedStyle(main).paddingBottom) || 0
+      const below = contentBottom - box.bottom + padding
+      const next = Math.max(320, Math.floor(window.innerHeight - top - below))
+      setFitHeight((old) => (old === next ? old : next))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(main)
+    window.addEventListener('resize', measure)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [fit])
 
   const select = useCallback(
     (anchor: { r: number; c: number }, focus = anchor) => onSelectionChange({ anchor, focus }),
@@ -414,6 +499,12 @@ export function SheetGrid({
         let r = next.r
         while (r >= 0 && r < rowCount && hidden[r]) r += dr
         next = r >= 0 && r < rowCount ? { r, c: next.c } : from
+      }
+      // ...and over hidden columns.
+      if (dc !== 0 && colHidden(next.c)) {
+        let c = next.c
+        while (c >= 0 && c < colCount && colHidden(c)) c += dc
+        next = c >= 0 && c < colCount ? { r: next.r, c } : from
       }
       if (e.shiftKey) onSelectionChange({ anchor: active, focus: next })
       else select(next)
@@ -777,8 +868,14 @@ export function SheetGrid({
         }}
         className={cn(
           'bg-muted text-muted-foreground sticky left-0 z-20 border-r border-b text-center text-[11px] font-normal select-none',
-          rowsSelected && r >= range.r1 && r <= range.r2 && 'bg-primary/15 text-foreground',
-          !rowsSelected && r >= range.r1 && r <= range.r2 && 'text-foreground font-medium',
+          rowsSelected &&
+            r >= range.r1 &&
+            r <= range.r2 &&
+            '!bg-primary !text-primary-foreground font-semibold',
+          !rowsSelected &&
+            r >= range.r1 &&
+            r <= range.r2 &&
+            '!bg-primary/25 text-foreground font-semibold',
           frozen && 'z-30',
         )}
         style={{ top, height: heights[r] }}
@@ -807,6 +904,16 @@ export function SheetGrid({
           </button>
         )}
         <span className={cn('block pl-4', onOpenRow && 'group-hover/row:pr-3')}>{r + 1}</span>
+        {!readOnly && r > 0 && userHidden.rows.has(r - 1) && (
+          <button
+            type="button"
+            title="Show the hidden rows above"
+            aria-label={`Show the hidden rows above row ${r + 1}`}
+            className="bg-primary hover:bg-primary/80 absolute inset-x-1 -top-0.5 z-10 h-1.5 cursor-pointer rounded-sm"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => unhideBefore('rows', r)}
+          />
+        )}
         {onOpenRow && (
           <button
             type="button"
@@ -842,11 +949,15 @@ export function SheetGrid({
       let colSpan = 1
       let ar = r
       let ac = c
+      if (!m && colHidden(c)) continue
       if (m) {
         const anchorRow = Math.max(m.r, regionStart)
-        if (r !== anchorRow || c !== m.c) continue
+        let shownAt = m.c
+        while (shownAt < m.c + m.cs && colHidden(shownAt)) shownAt++
+        if (r !== anchorRow || c !== shownAt || shownAt >= m.c + m.cs) continue
         rowSpan = Math.min(m.r + m.rs, regionEnd) - r
-        colSpan = m.cs
+        colSpan = 0
+        for (let i = m.c; i < m.c + m.cs; i++) if (!colHidden(i)) colSpan++
         ar = m.r
         ac = m.c
       }
@@ -949,7 +1060,7 @@ export function SheetGrid({
               onDoubleClick={(e) => e.stopPropagation()}
               onContextMenu={(e) => e.stopPropagation()}
               onBlur={(e) => {
-                if (e.relatedTarget === barRef.current) return
+                if (pickingRef.current || e.relatedTarget === barRef.current) return
                 if (drag !== 'point') commit()
               }}
             />
@@ -1001,7 +1112,10 @@ export function SheetGrid({
             </div>
           )}
           {inSel && !isActive && (
-            <div className="bg-primary/10 pointer-events-none absolute inset-0" />
+            <div className="bg-primary/20 dark:bg-primary/30 pointer-events-none absolute inset-0" />
+          )}
+          {isActive && !editing && (
+            <div className="ring-primary pointer-events-none absolute inset-0 ring-2 ring-inset" />
           )}
           {selEdges.length > 0 && (
             <div
@@ -1060,6 +1174,39 @@ export function SheetGrid({
     }
   }
 
+  /** The reference the picked cells make, e.g. Savings!D2:D9, or Savings!D:D for columns. */
+  const pickRef = (() => {
+    if (!pick) return ''
+    const src = pick.source.sheet
+    const r = selectionRange(src, pickSel)
+    const whole = r.r1 === 0 && r.r2 === src.rows.length - 1
+    const body = whole ? `${colName(r.c1)}:${colName(r.c2)}` : rangeName(r)
+    const name = /^[A-Za-z_][\w.]*$/.test(pick.source.name)
+      ? pick.source.name
+      : `'${pick.source.name.replace(/'/g, "''")}'`
+    return `${name}!${body}`
+  })()
+  const closePick = (insert: string | null) => {
+    const p = pick
+    setPick(null)
+    let caret = p?.end ?? 0
+    if (edit && p && insert) {
+      setEdit({
+        ...edit,
+        text: edit.text.slice(0, p.start) + insert + edit.text.slice(p.end),
+        pointAt: null,
+        pointAnchor: null,
+      })
+      caret = p.start + insert.length
+    }
+    requestAnimationFrame(() => {
+      pickingRef.current = false
+      const target = p?.from === 'bar' ? barRef.current : editorRef.current
+      target?.focus()
+      target?.setSelectionRange(caret, caret)
+    })
+  }
+
   const totalWidth = colLeft[colCount]
   const bodyRows = []
   for (let r = first; r <= last; r++) if (!hidden[r]) bodyRows.push(renderRow(r, false))
@@ -1089,10 +1236,42 @@ export function SheetGrid({
           }
           onKeyDown={editKeys}
           onBlur={(e) => {
-            if (e.relatedTarget === editorRef.current) return
+            if (pickingRef.current || e.relatedTarget === editorRef.current) return
             if (drag !== 'point') commit()
           }}
         />
+        {edit && edit.text.startsWith('=') && (pickSources?.length ?? 0) > 0 && (
+          <div className="flex shrink-0 items-center gap-1">
+            <span className="text-muted-foreground hidden text-xs lg:inline">Insert from</span>
+            {pickSources!.map((src) => (
+              <Button
+                key={src.name}
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 px-2 text-xs"
+                title={`Select cells on the ${src.name} tab and put the reference in this formula`}
+                onMouseDown={(e) => {
+                  // Keep the formula open while the other tab is shown.
+                  e.preventDefault()
+                  pickingRef.current = true
+                  const el =
+                    document.activeElement === barRef.current ? barRef.current : editorRef.current
+                  const start = el?.selectionStart ?? edit.text.length
+                  setPick({
+                    source: src,
+                    start,
+                    end: el?.selectionEnd ?? start,
+                    from: el === barRef.current ? 'bar' : 'cell',
+                  })
+                  setPickSel({ anchor: { r: 0, c: 0 }, focus: { r: 0, c: 0 } })
+                }}
+              >
+                <Table2Icon className="size-3.5" /> {src.name}
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="relative">
@@ -1112,7 +1291,11 @@ export function SheetGrid({
                 setMoreRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4)
                 if (picker) setPicker(null)
               }}
-              className="scroll-strong relative h-[calc(100vh-330px)] min-h-[380px] overflow-auto text-sm outline-none select-none"
+              style={fit && fitHeight ? { height: fitHeight } : undefined}
+              className={cn(
+                'scroll-strong relative overflow-auto text-sm outline-none select-none',
+                !(fit && fitHeight) && 'h-[calc(100vh-330px)] min-h-[320px]',
+              )}
             >
               <table
                 className="border-separate border-spacing-0"
@@ -1120,9 +1303,9 @@ export function SheetGrid({
               >
                 <colgroup>
                   <col style={{ width: ROWNUM_W }} />
-                  {widths.map((w, i) => (
-                    <col key={sheet.cols[i].id} style={{ width: w }} />
-                  ))}
+                  {widths.map((w, i) =>
+                    colHidden(i) ? null : <col key={sheet.cols[i].id} style={{ width: w }} />,
+                  )}
                 </colgroup>
                 <thead>
                   <tr style={{ height: HEADER_H }}>
@@ -1137,63 +1320,85 @@ export function SheetGrid({
                         })
                       }}
                     />
-                    {sheet.cols.map((col, c) => (
-                      <th
-                        key={col.id}
-                        data-cell
-                        data-r={0}
-                        data-c={c}
-                        onMouseDown={(e) => {
-                          if (e.button !== 0) return
-                          e.preventDefault()
-                          if (edit) commit()
-                          focusGrid()
-                          if (e.shiftKey)
-                            onSelectionChange({
-                              anchor: { r: 0, c: active.c },
-                              focus: { r: rowCount - 1, c },
-                            })
-                          else
-                            onSelectionChange({
-                              anchor: { r: 0, c },
-                              focus: { r: rowCount - 1, c },
-                            })
-                          setDrag('cols')
-                        }}
-                        className={cn(
-                          'bg-muted text-muted-foreground sticky top-0 z-30 border-r border-b text-center text-[11px] font-normal select-none',
-                          c < fc && 'z-40',
-                          c >= range.c1 &&
-                            c <= range.c2 &&
-                            (colsSelected
-                              ? 'bg-primary/15 text-foreground'
-                              : 'text-foreground font-medium'),
-                        )}
-                        style={{ left: c < fc ? colLeft[c] : undefined }}
-                      >
-                        {colName(c)}
-                        {!readOnly && (
-                          <div
-                            className="absolute inset-y-0 -right-0.5 w-1.5 cursor-col-resize"
-                            onMouseDown={(e) => {
-                              e.stopPropagation()
-                              e.preventDefault()
-                              setResizing({
-                                kind: 'col',
-                                index: c,
-                                start: e.clientX,
-                                size: widths[c],
-                                now: widths[c],
+                    {sheet.cols.map((col, c) =>
+                      colHidden(c) ? null : (
+                        <th
+                          key={col.id}
+                          data-cell
+                          data-r={0}
+                          data-c={c}
+                          onMouseDown={(e) => {
+                            if (e.button !== 0) return
+                            e.preventDefault()
+                            if (edit) commit()
+                            focusGrid()
+                            if (e.shiftKey)
+                              onSelectionChange({
+                                anchor: { r: 0, c: active.c },
+                                focus: { r: rowCount - 1, c },
                               })
-                            }}
-                          />
-                        )}
-                      </th>
-                    ))}
+                            else
+                              onSelectionChange({
+                                anchor: { r: 0, c },
+                                focus: { r: rowCount - 1, c },
+                              })
+                            setDrag('cols')
+                          }}
+                          className={cn(
+                            'bg-muted text-muted-foreground sticky top-0 z-30 border-r border-b text-center text-[11px] font-normal select-none',
+                            c < fc && 'z-40',
+                            c >= range.c1 &&
+                              c <= range.c2 &&
+                              (colsSelected
+                                ? '!bg-primary !text-primary-foreground font-semibold'
+                                : '!bg-primary/25 text-foreground font-semibold'),
+                          )}
+                          style={{ left: c < fc ? colLeft[c] : undefined }}
+                        >
+                          {colName(c)}
+                          {!readOnly && c > 0 && colHidden(c - 1) && (
+                            <button
+                              type="button"
+                              title="Show the hidden columns"
+                              aria-label={`Show the hidden columns before ${colName(c)}`}
+                              className="bg-primary hover:bg-primary/80 absolute inset-y-1 left-0 z-10 w-1.5 cursor-pointer rounded-sm"
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onClick={() => unhideBefore('cols', c)}
+                            />
+                          )}
+                          {!readOnly && c === lastVisibleCol && c < colCount - 1 && (
+                            <button
+                              type="button"
+                              title="Show the hidden columns"
+                              aria-label={`Show the hidden columns after ${colName(c)}`}
+                              className="bg-primary hover:bg-primary/80 absolute inset-y-1 right-1 z-10 w-1.5 cursor-pointer rounded-sm"
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onClick={() => unhideAfter('cols', c)}
+                            />
+                          )}
+                          {!readOnly && (
+                            <div
+                              className="absolute inset-y-0 -right-0.5 w-1.5 cursor-col-resize"
+                              onMouseDown={(e) => {
+                                e.stopPropagation()
+                                e.preventDefault()
+                                setResizing({
+                                  kind: 'col',
+                                  index: c,
+                                  start: e.clientX,
+                                  size: widths[c],
+                                  now: widths[c],
+                                })
+                              }}
+                            />
+                          )}
+                        </th>
+                      ),
+                    )}
                   </tr>
                 </thead>
                 <tbody>
-                  {Array.from({ length: fr }, (_, r) => renderRow(r, true))}
+                  {Array.from({ length: fr }, (_, r) => (hidden[r] ? null : renderRow(r, true)))}
                   <tr aria-hidden style={{ height: rowTop[first] - rowTop[fr] }} />
                   {bodyRows}
                   <tr aria-hidden style={{ height: rowTop[rowCount] - rowTop[last + 1] }} />
@@ -1208,6 +1413,7 @@ export function SheetGrid({
                       Σ
                     </th>
                     {sheet.cols.map((col, c) => {
+                      if (colHidden(c)) return null
                       const sum = columnTotals.sums[c]
                       return (
                         <td
@@ -1317,6 +1523,53 @@ export function SheetGrid({
                       : `column ${colName(range.c1)}`}
                   </ContextMenu.Item>
                   <ContextMenu.Separator className="bg-border -mx-1 my-1 h-px" />
+                  {!colsSelected && (
+                    <ContextMenu.Item
+                      className={menuItem}
+                      onSelect={() => onChange(setHidden(sheet, 'rows', range.r1, range.r2, true))}
+                    >
+                      Hide{' '}
+                      {range.r2 > range.r1
+                        ? `rows ${range.r1 + 1}–${range.r2 + 1}`
+                        : `row ${range.r1 + 1}`}
+                    </ContextMenu.Item>
+                  )}
+                  {!rowsSelected && (
+                    <ContextMenu.Item
+                      className={menuItem}
+                      onSelect={() => onChange(setHidden(sheet, 'cols', range.c1, range.c2, true))}
+                    >
+                      Hide{' '}
+                      {range.c2 > range.c1
+                        ? `columns ${colName(range.c1)}–${colName(range.c2)}`
+                        : `column ${colName(range.c1)}`}
+                    </ContextMenu.Item>
+                  )}
+                  {[...userHidden.rows].some((r) => r >= range.r1 && r <= range.r2) && (
+                    <ContextMenu.Item
+                      className={menuItem}
+                      onSelect={() => onChange(setHidden(sheet, 'rows', range.r1, range.r2, false))}
+                    >
+                      Unhide rows in the selection
+                    </ContextMenu.Item>
+                  )}
+                  {[...userHidden.cols].some((c) => c >= range.c1 && c <= range.c2) && (
+                    <ContextMenu.Item
+                      className={menuItem}
+                      onSelect={() => onChange(setHidden(sheet, 'cols', range.c1, range.c2, false))}
+                    >
+                      Unhide columns in the selection
+                    </ContextMenu.Item>
+                  )}
+                  {sheet.hidden && (
+                    <ContextMenu.Item
+                      className={menuItem}
+                      onSelect={() => onChange(unhideAll(sheet))}
+                    >
+                      Show all hidden rows and columns
+                    </ContextMenu.Item>
+                  )}
+                  <ContextMenu.Separator className="bg-border -mx-1 my-1 h-px" />
                   <ContextMenu.Item className={menuItem} onSelect={() => structural.sort(false)}>
                     Sort A → Z by column {colName(active.c)}
                   </ContextMenu.Item>
@@ -1364,6 +1617,44 @@ export function SheetGrid({
             </ContextMenu.Content>
           </ContextMenu.Portal>
         </ContextMenu.Root>
+        {pick && edit && (
+          <Dialog open onOpenChange={(o) => !o && closePick(null)}>
+            <DialogContent className="flex max-h-[94vh] flex-col sm:max-w-[min(96vw,1500px)]">
+              <DialogHeader>
+                <DialogTitle>Pick cells on the {pick.source.name} tab</DialogTitle>
+                <DialogDescription>
+                  Select cells, or click column letters for whole columns. The reference goes into
+                  the formula in {cellName(edit.r, edit.c)}.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="min-h-0 flex-1 [&_[role=grid]]:h-[58vh]">
+                <SheetGrid
+                  fit={false}
+                  sheet={pick.source.sheet}
+                  sheetName={pick.source.name}
+                  evaluator={evaluator}
+                  readOnly
+                  selection={pickSel}
+                  onSelectionChange={setPickSel}
+                  onChange={() => {}}
+                  onUndo={() => {}}
+                  onRedo={() => {}}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm">
+                  Reference: <code className="bg-muted rounded px-1.5 py-0.5">{pickRef}</code>
+                </p>
+                <div className="flex gap-2">
+                  <Button variant="ghost" onClick={() => closePick(null)}>
+                    Cancel
+                  </Button>
+                  <Button onClick={() => closePick(pickRef)}>Insert into formula</Button>
+                </div>
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
         {moreRight && (
           <>
             <div

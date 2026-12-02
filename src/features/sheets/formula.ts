@@ -354,6 +354,16 @@ type Node =
   | { k: 'pct'; x: Node }
   | { k: 'bin'; op: string; a: Node; b: Node }
 
+/** Runs an evaluation; an error it throws (e.g. #REF! for a missing sheet) is returned. */
+function attempt<T>(run: () => T): T | SheetError {
+  try {
+    return run()
+  } catch (e) {
+    if (e instanceof SheetError) return e
+    throw e
+  }
+}
+
 const PRECEDENCE: Record<string, number> = {
   '=': 1,
   '<>': 1,
@@ -684,11 +694,11 @@ const OWN: Record<string, (args: Node[], ev: Evaluate) => Value> = {
     return args[2] ? ev(args[2]) : false
   },
   IFERROR: (args, ev) => {
-    const v = scalar(ev(args[0]))
+    const v = attempt(() => scalar(ev(args[0])))
     return v instanceof SheetError ? ev(args[1] ?? { k: 'lit', v: '' }) : v
   },
   IFNA: (args, ev) => {
-    const v = scalar(ev(args[0]))
+    const v = attempt(() => scalar(ev(args[0])))
     return v instanceof SheetError && v.code === '#N/A' ? ev(args[1] ?? { k: 'lit', v: '' }) : v
   },
   IFS: (args, ev) => {

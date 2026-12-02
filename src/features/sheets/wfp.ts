@@ -10,8 +10,8 @@ import { getCell, type ColumnRole, type Evaluator, type Sheet } from './model'
 
 export const ROLE_LABEL: Record<ColumnRole, string> = {
   phase: 'Phase / component',
-  pap: 'Activity (PAP)',
-  sub: 'Sub-activity',
+  pap: 'Project / activity (PAP)',
+  sub: 'Activities under it',
   unit: 'Unit of measure',
   target: 'Physical target',
   object: 'Object of expenditure',
@@ -23,6 +23,13 @@ export const ROLE_LABEL: Record<ColumnRole, string> = {
   disbursed: 'Total disbursement',
   status: 'Status',
   remarks: 'Remarks',
+  procurement: 'PPMP / APP',
+  pr: 'PR prepared (checkbox)',
+  rfq: 'RFQ status',
+  po_prepared: 'PO prepared (checkbox)',
+  po_no: 'PO No.',
+  supplier: 'Supplier',
+  particulars: 'Particulars',
 }
 
 /** Rows above the data: the frozen rows, or the first rows with several labels. */
@@ -68,9 +75,18 @@ export function detectRoles(sheet: Sheet): Partial<Record<ColumnRole, string>> {
     const c = labels.findIndex((l, i) => !used.has(sheet.cols[i].id) && test(l, i))
     if (c >= 0) out[role] = sheet.cols[c].id
   }
+  // The procurement columns first: their group label ("Procurement Status") would
+  // otherwise be taken for the Status column.
+  take('procurement', (l) => /ppmp|(^|› |\s)app\b/.test(l))
+  take('pr', (l) => /(^|› )p\.?\s?r\.?\b|purchase request/.test(l))
+  take('rfq', (l) => /\brfq\b|request for quotation/.test(l))
+  take('po_prepared', (l) => /p\.?\s?o\.?\s*prep/.test(l))
   take('phase', (l) => /(^|› )(phase|component)\b/.test(l))
   take('sub', (l) => /sub-?\s*activit/.test(l))
   take('pap', (l) => /program|activit|project|mfo|\bpap/.test(l))
+  // "Projects" then "Activities": the second holds the activities under each project.
+  const papAt = sheet.cols.findIndex((c) => c.id === out.pap)
+  take('sub', (l, c) => papAt >= 0 && c === papAt + 1 && /(^|› )activit/.test(l))
   take('unit', (l) => /unit of measure|^unit\b|› unit\b/.test(l))
   take('object', (l) => /object of expenditure|expense class|uacs/.test(l))
   const objectAt = sheet.cols.findIndex((c) => c.id === out.object)
@@ -87,6 +103,9 @@ export function detectRoles(sheet: Sheet): Partial<Record<ColumnRole, string>> {
   take('disbursed', (l) => /total disbursement|disbursed/.test(l))
   take('status', (l) => /\bstatus\b/.test(l))
   take('remarks', (l) => /remark/.test(l))
+  take('po_no', (l) => /po\s*no|po\s*#|(^|› )p\.?o\.?$/.test(l))
+  take('supplier', (l) => /supplier|payee/.test(l))
+  take('particulars', (l) => /particular/.test(l) && !/program|activit/.test(l))
   return out
 }
 
@@ -218,7 +237,12 @@ export interface WfpTotals {
   obligated: number
   forDisbursement: number
   disbursed: number
+  /** The part that comes from the Savings sheet (the FROM SAVINGS row), already included. */
+  savings: { forObligation: number; obligated: number; forDisbursement: number; disbursed: number }
 }
+
+/** Label of the WFP row that carries the Savings sheet's totals. */
+const SAVINGS_ROW = 'FROM SAVINGS'
 
 /** Column totals of a WFP in the template layout (no subtotal rows in the data). */
 export function wfpTotals(sheet: Sheet, name: string, ev: Evaluator): WfpTotals | null {
@@ -228,7 +252,7 @@ export function wfpTotals(sheet: Sheet, name: string, ev: Evaluator): WfpTotals 
     roles[role] === undefined ? null : ev.value(name, r, roles[role]!)
   const start = headerRowCount(sheet)
   const stop = tableEnd(sheet, name, ev, start)
-  const out: WfpTotals = {
+  const out = {
     budget: 0,
     forObligation: 0,
     obligated: 0,
@@ -247,12 +271,24 @@ export function wfpTotals(sheet: Sheet, name: string, ev: Evaluator): WfpTotals 
     } else out.disbursed += num(at(r, 'disbursed'))
   }
   const round = (n: number) => Math.round(n * 100) / 100
+  // Obligations and payments made from savings count too; the budget does not change.
+  const savingsRow = sheet.rows.findIndex(
+    (_, r) => r < start && text(ev.value(name, r, 0)).toUpperCase() === SAVINGS_ROW,
+  )
+  const fromSavings = (role: ColumnRole) => (savingsRow < 0 ? 0 : num(at(savingsRow, role)))
+  const savings = {
+    forObligation: round(fromSavings('for_obligation')),
+    obligated: round(fromSavings('obligated')),
+    forDisbursement: round(fromSavings('for_disbursement')),
+    disbursed: round(fromSavings('disbursed')),
+  }
   return {
     budget: round(out.budget),
-    forObligation: round(out.forObligation),
-    obligated: round(out.obligated),
-    forDisbursement: round(out.forDisbursement),
-    disbursed: round(out.disbursed),
+    forObligation: round(out.forObligation + savings.forObligation),
+    obligated: round(out.obligated + savings.obligated),
+    forDisbursement: round(out.forDisbursement + savings.forDisbursement),
+    disbursed: round(out.disbursed + savings.disbursed),
+    savings,
   }
 }
 
@@ -271,4 +307,14 @@ export function wfpOutline(sheet: Sheet, name: string, ev: Evaluator): (number |
     if (text(ev.value(name, r, roles.pap!)) !== '') return 1
     return 2
   })
+}
+
+/** The Remarks column: by its role in a WFP, or by its header (e.g. the Savings sheet). */
+export function remarksColumn(sheet: Sheet): number | undefined {
+  const byRole = resolveRoles(sheet).remarks
+  if (byRole !== undefined) return byRole
+  const c = sheet.cols.findIndex((_, i) =>
+    /^remarks\b/i.test(String(getCell(sheet, 0, i)?.v ?? '').trim()),
+  )
+  return c < 0 ? undefined : c
 }

@@ -15,8 +15,8 @@ import {
   type Sheet,
   type SheetKind,
 } from './model'
-import { WFP_STATUSES } from './templates'
-import { resolveRoles, wfpActivities, type WfpActivity } from './wfp'
+import { WFP_STATUSES, withSavingsRows } from './templates'
+import { remarksColumn, resolveRoles, wfpActivities, type WfpActivity } from './wfp'
 
 export const sheetsKey = ['finance_sheets'] as const
 export const cardsKey = ['dashboard_cards'] as const
@@ -54,11 +54,14 @@ export function useFinanceSheets(programIds: string[], fiscalYearId: string | nu
       return metas.flatMap((meta) => {
         const c = byId.get(meta.id)
         if (!c) return []
+        // WFPs made before the savings rows get them, so their totals include savings.
+        const read = (raw: unknown) =>
+          meta.kind === 'WFP' ? withSavingsRows(normalizeSheet(raw)) : normalizeSheet(raw)
         return [
           {
             meta,
-            data: normalizeSheet(c.data),
-            draft: c.draft ? normalizeSheet(c.draft) : null,
+            data: read(c.data),
+            draft: c.draft ? read(c.draft) : null,
             draftSource: c.draft_source,
             draftUpdatedAt: c.draft_updated_at,
           },
@@ -259,6 +262,11 @@ export function useSyncWfpActivities() {
 // ---------------------------------------------------------------------------
 // Activity status ↔ the WFP Status column
 // ---------------------------------------------------------------------------
+/** A sheet's latest saved version and content, straight from the database. */
+export async function loadSheet(sheetId: string) {
+  return loadWfp(sheetId)
+}
+
 async function loadWfp(sheetId: string) {
   const [meta, content] = await Promise.all([
     supabase.from('finance_sheets').select('*').eq('id', sheetId).single(),
@@ -266,7 +274,8 @@ async function loadWfp(sheetId: string) {
   ])
   if (meta.error) throw meta.error
   if (content.error) throw content.error
-  return { meta: meta.data, sheet: normalizeSheet(content.data.data) }
+  const sheet = normalizeSheet(content.data.data)
+  return { meta: meta.data, sheet: meta.data.kind === 'WFP' ? withSavingsRows(sheet) : sheet }
 }
 
 /** The choices of the WFP's Status column (its dropdown list). */
@@ -319,5 +328,35 @@ export function useSetWfpStatus() {
           queryClient.invalidateQueries({ queryKey }),
         ),
       ),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Remarks typed on the view-only sheets go into the WFP (or Savings) row
+// ---------------------------------------------------------------------------
+/**
+ * Writes remarks into one row of the WFP or Savings sheet. The PPMP, APP, ORS and DV
+ * are built from those sheets, so the remarks show there too.
+ */
+export function useSetRemarks() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (v: { sheetId: string; rowId: string; remarks: string }) => {
+      const { meta, sheet } = await loadWfp(v.sheetId)
+      const row = sheet.rows.findIndex((r) => r.id === v.rowId)
+      if (row < 0) throw new Error('This row is no longer in the sheet. Reload and try again.')
+      const col = remarksColumn(sheet)
+      if (col === undefined) throw new Error('The sheet has no Remarks column.')
+      const next = typeInto(sheet, row, col, v.remarks.trim())
+      const saved = await supabase.rpc('save_finance_sheet', {
+        p_sheet_id: v.sheetId,
+        p_version: meta.version,
+        p_data: json(next),
+        p_is_custom: meta.is_custom,
+        p_template_key: meta.template_key,
+      })
+      if (saved.error) throw saved.error
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: sheetsKey }),
   })
 }

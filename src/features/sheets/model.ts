@@ -12,11 +12,17 @@ import {
   type Scalar,
 } from './formula'
 
-export type SheetKind = 'WFP' | 'PPMP' | 'APP' | 'allotments' | 'obligations' | 'disbursements'
+export type SheetKind =
+  'WFP' | 'savings' | 'PPMP' | 'APP' | 'allotments' | 'obligations' | 'disbursements'
+
+/** Sheets people type in. The rest are built from the WFP and only displayed. */
+export const WORKING_KINDS: readonly SheetKind[] = ['WFP', 'savings', 'allotments']
+export const isWorkingKind = (kind: SheetKind) => WORKING_KINDS.includes(kind)
 
 /** Name used in formulas from other sheets, e.g. =SUM(ORS!H:H). */
 export const SHEET_NAME: Record<SheetKind, string> = {
   WFP: 'WFP',
+  savings: 'Savings',
   PPMP: 'PPMP',
   APP: 'APP',
   allotments: 'Allotments',
@@ -26,6 +32,7 @@ export const SHEET_NAME: Record<SheetKind, string> = {
 
 export const SHEET_TITLE: Record<SheetKind, string> = {
   WFP: 'Work and Financial Plan',
+  savings: 'Programmed Savings',
   PPMP: 'Project Procurement Management Plan',
   APP: 'Annual Procurement Plan',
   allotments: 'Allotments',
@@ -83,6 +90,13 @@ export type ColumnRole =
   | 'paid'
   | 'disbursed'
   | 'remarks'
+  | 'procurement'
+  | 'pr'
+  | 'rfq'
+  | 'po_prepared'
+  | 'po_no'
+  | 'supplier'
+  | 'particulars'
 
 export interface Sheet {
   version: 1
@@ -97,6 +111,8 @@ export interface Sheet {
   physical?: Record<string, number[]>
   /** Row id → the WFP row it reflects, in sheets filled from the WFP. */
   links?: Record<string, string>
+  /** Row and column ids hidden by the user, as in Excel's Hide. */
+  hidden?: { rows?: string[]; cols?: string[] }
   cols: { id: string; w: number }[]
   rows: { id: string; h?: number }[]
   cells: Record<string, Cell>
@@ -160,7 +176,74 @@ export function normalizeSheet(raw: unknown): Sheet {
     ...(s.lists && typeof s.lists === 'object' ? { lists: s.lists } : {}),
     ...(s.physical && typeof s.physical === 'object' ? { physical: s.physical } : {}),
     ...(s.links && typeof s.links === 'object' ? { links: s.links } : {}),
+    ...(s.hidden && typeof s.hidden === 'object'
+      ? {
+          hidden: {
+            rows: Array.isArray(s.hidden.rows) ? s.hidden.rows.map(String) : [],
+            cols: Array.isArray(s.hidden.cols) ? s.hidden.cols.map(String) : [],
+          },
+        }
+      : {}),
   }
+}
+
+// ---- hiding rows and columns ------------------------------------------------
+
+/** Positions of the hidden rows and columns. */
+export function hiddenSets(sheet: Sheet) {
+  const rowIds = new Set(sheet.hidden?.rows ?? [])
+  const colIds = new Set(sheet.hidden?.cols ?? [])
+  return {
+    rows: new Set(sheet.rows.flatMap((r, i) => (rowIds.has(r.id) ? [i] : []))),
+    cols: new Set(sheet.cols.flatMap((c, i) => (colIds.has(c.id) ? [i] : []))),
+  }
+}
+
+/** Hides or shows rows from..to (or columns), like Excel's Hide and Unhide. */
+export function setHidden(
+  sheet: Sheet,
+  axis: 'rows' | 'cols',
+  from: number,
+  to: number,
+  hide: boolean,
+): Sheet {
+  const items = axis === 'rows' ? sheet.rows : sheet.cols
+  const ids = items.slice(Math.max(0, from), to + 1).map((x) => x.id)
+  const current = new Set(sheet.hidden?.[axis] ?? [])
+  for (const id of ids) {
+    if (hide) current.add(id)
+    else current.delete(id)
+  }
+  // Hiding every column (or row) would leave nothing to click on.
+  if (hide && items.every((x) => current.has(x.id))) return sheet
+  const alive = new Set(items.map((x) => x.id))
+  const next = { ...(sheet.hidden ?? {}), [axis]: [...current].filter((id) => alive.has(id)) }
+  if (!next.rows?.length && !next.cols?.length) return unhideAll(sheet)
+  return { ...sheet, hidden: next }
+}
+
+/** Shows every hidden row and column. */
+export function unhideAll(sheet: Sheet): Sheet {
+  if (!sheet.hidden) return sheet
+  const rest = { ...sheet }
+  delete rest.hidden
+  return rest
+}
+
+/**
+ * Column groups taken from the merged header cells of the first row (e.g. "Procurement
+ * Status" over four columns), so a group can be hidden or shown at once.
+ */
+export function columnGroups(sheet: Sheet): { label: string; from: number; to: number }[] {
+  return sheet.merges
+    .filter((m) => m.r === 0 && m.cs > 1)
+    .map((m) => ({
+      label: String(getCell(sheet, 0, m.c)?.v ?? '').trim(),
+      from: m.c,
+      to: m.c + m.cs - 1,
+    }))
+    .filter((g) => g.label)
+    .sort((a, b) => a.from - b.from)
 }
 
 export const normRange = (a: { r: number; c: number }, b: { r: number; c: number }): Range => ({
@@ -439,6 +522,70 @@ function rewriteAllFormulas(sheet: Sheet, fn: (f: string) => string): Record<str
     cells[key] = cell.f !== undefined ? { ...cell, f: fn(cell.f) } : cell
   }
   return cells
+}
+
+// ---- references between sheets ------------------------------------------------
+
+export interface StructuralChange {
+  axis: 'row' | 'col'
+  /** Where rows or columns were inserted (count > 0) or deleted (count < 0). */
+  at: number
+  count: number
+}
+
+/**
+ * The inserts and deletes that turn one version of a sheet into the next, found from
+ * row and column ids, in the order they can be replayed. Reordering (sorting) is not a
+ * structural change: Excel leaves references alone when rows are sorted.
+ */
+export function structuralChanges(prev: Sheet, next: Sheet): StructuralChange[] {
+  const out: StructuralChange[] = []
+  const diff = (axis: 'row' | 'col', a: { id: string }[], b: { id: string }[]) => {
+    if (a === b) return
+    const inB = new Set(b.map((x) => x.id))
+    const inA = new Set(a.map((x) => x.id))
+    // Deletions, from the bottom up so earlier positions stay valid.
+    const gone = a.flatMap((x, i) => (inB.has(x.id) ? [] : [i]))
+    for (const run of runs(gone).reverse()) out.push({ axis, at: run.at, count: -run.count })
+    // Then insertions, top down, at their places in the new sheet.
+    const added = b.flatMap((x, i) => (inA.has(x.id) ? [] : [i]))
+    for (const run of runs(added)) out.push({ axis, at: run.at, count: run.count })
+  }
+  diff('row', prev.rows, next.rows)
+  diff('col', prev.cols, next.cols)
+  return out
+}
+
+function runs(indexes: number[]) {
+  const out: { at: number; count: number }[] = []
+  for (const i of indexes) {
+    const last = out[out.length - 1]
+    if (last && last.at + last.count === i) last.count++
+    else out.push({ at: i, count: 1 })
+  }
+  return out
+}
+
+/**
+ * Moves the references that another sheet's formulas make into `name`, after rows or
+ * columns of `name` were inserted or deleted, so they keep pointing at the same cells
+ * (or become #REF! when those cells are gone). Returns the same sheet when nothing moved.
+ */
+export function followChanges(sheet: Sheet, name: string, changes: StructuralChange[]): Sheet {
+  if (!changes.length) return sheet
+  let changed = false
+  const cells: Record<string, Cell> = {}
+  for (const [key, cell] of Object.entries(sheet.cells)) {
+    if (cell.f === undefined || !cell.f.toLowerCase().includes(name.toLowerCase())) {
+      cells[key] = cell
+      continue
+    }
+    let f = cell.f
+    for (const ch of changes) f = shiftFormula(f, ch.axis, ch.at, ch.count, name, false)
+    if (f !== cell.f) changed = true
+    cells[key] = f === cell.f ? cell : { ...cell, f }
+  }
+  return changed ? { ...sheet, cells } : sheet
 }
 
 export function insertRows(sheet: Sheet, at: number, count: number, name: string): Sheet {
@@ -923,4 +1070,71 @@ export function setList(sheet: Sheet, cols: number[], options: string[] | null):
     else delete lists[id]
   }
   return { ...sheet, lists }
+}
+
+// ---- merging edits made at the same time ---------------------------------------
+
+export interface MergeResult {
+  sheet: Sheet
+  /** Cells both versions changed differently (A1 names). Empty when the merge is clean. */
+  conflicts: string[]
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+const ids = (xs: { id: string }[]) => xs.map((x) => x.id).join(',')
+
+/**
+ * Three-way merge of a sheet: `mine` and `theirs` both started from `base`. Cells are
+ * matched by row and column ids, so edits to different cells always combine. Returns
+ * null when both sides inserted or deleted rows or columns, which cannot be combined.
+ */
+export function mergeSheets(base: Sheet, mine: Sheet, theirs: Sheet): MergeResult | null {
+  const mineMoved = ids(mine.rows) !== ids(base.rows) || ids(mine.cols) !== ids(base.cols)
+  const theirsMoved = ids(theirs.rows) !== ids(base.rows) || ids(theirs.cols) !== ids(base.cols)
+  if (mineMoved && theirsMoved) return null
+  const layout = mineMoved ? mine : theirs
+
+  const rowAt = new Map(layout.rows.map((r, i) => [r.id, i]))
+  const colAt = new Map(layout.cols.map((c, i) => [c.id, i]))
+  const cells: Record<string, Cell> = {}
+  const conflicts: string[] = []
+  const keys = new Set([
+    ...Object.keys(base.cells),
+    ...Object.keys(mine.cells),
+    ...Object.keys(theirs.cells),
+  ])
+  for (const key of keys) {
+    const [rowId, colId] = key.split(':')
+    if (!rowAt.has(rowId) || !colAt.has(colId)) continue
+    const b = base.cells[key]
+    const m = mine.cells[key]
+    const t = theirs.cells[key]
+    const mineChanged = !same(m, b)
+    const theirsChanged = !same(t, b)
+    let pick = theirs.cells[key]
+    if (mineChanged) {
+      pick = m
+      if (theirsChanged && !same(m, t))
+        conflicts.push(cellName(rowAt.get(rowId)!, colAt.get(colId)!))
+    }
+    if (pick) cells[key] = pick
+  }
+
+  // Everything else (merges, freeze, dropdowns, hidden rows…): ours where we changed it.
+  const part = <K extends keyof Sheet>(k: K): Sheet[K] =>
+    same(mine[k], base[k]) ? theirs[k] : mine[k]
+  const merged: Sheet = {
+    ...layout,
+    rows: mineMoved ? mine.rows : same(mine.rows, base.rows) ? theirs.rows : mine.rows,
+    cols: mineMoved ? mine.cols : same(mine.cols, base.cols) ? theirs.cols : mine.cols,
+    cells,
+    merges: part('merges'),
+    freeze: part('freeze'),
+  }
+  for (const k of ['roles', 'lists', 'physical', 'links', 'hidden'] as const) {
+    const v = part(k)
+    if (v === undefined) delete merged[k]
+    else (merged as unknown as Record<string, unknown>)[k] = v
+  }
+  return { sheet: merged, conflicts }
 }

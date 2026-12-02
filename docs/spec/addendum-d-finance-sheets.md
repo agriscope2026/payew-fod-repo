@@ -148,3 +148,80 @@ for file storage.
 
 **Sidebar.** The "Programs" section is "Plans & Operations"; Finance comes before
 Activities (Physical).
+
+## Update 5 — the WFP as the working file (2026-12-02)
+
+**Working files and display sheets.** The WFP is where everything is typed. Savings and
+Allotments are also typed in. The PPMP, APP, ORS register and DV register are built from
+the saved WFP and Savings, shown as Cards or Document only, and exported from the same
+data. Saving the WFP or the Savings replaces the stored copies of the four display
+sheets when their values change (version history keeps the old ones).
+
+**WFP template v4 (`wfp-awfp-v4`).** Four procurement columns after Annual Budget, under
+"Procurement Status": PPMP / APP (dropdown: Not yet in PPMP, In PPMP, In APP, In
+supplemental PPMP / APP), PR Prepared (checkbox), RFQ Status (dropdown: Preparing,
+Posted / Floating, Abstract of Bids / Quotations, Not applicable), PO Prepared
+(checkbox). Columns B and C are headed "Projects" and "Activities". The O–Q group is
+"Purchase Order". Header detection accepts these names and the v3 names.
+
+**Savings (`savings`).** A sheet of its own beside the WFP for items paid from balances,
+so the WFP's budget and totals never change. Columns: Item / Activity, Source of Savings
+(dropdown of WFP activities), Object of Expenditure, Amount from Savings, the four
+procurement columns, obligation, PO, disbursement, Status, Remarks. Its items reach the
+PPMP, APP, ORS and DV marked "From savings". The WFP export carries it as a second tab.
+
+**PPMP grouping.** Budget lines with the same object of expenditure are one PPMP entry,
+keyed by UACS code when the account title matches Settings → UACS Object Codes, or by a
+normalised description otherwise ("Training Expense" = "Training Expenses").
+
+**Hide and unhide.** Rows and columns can be hidden (stored by id on the sheet), shown
+again from a marker on the row number or column letter, or all at once. Column groups
+come from the merged labels of the first header row. Exports keep hidden rows and
+columns, write list validations for dropdown and checkbox columns, and turn WFP phases
+and projects into Excel outline groups.
+
+**Re-uploading the WFP.** `sync_wfp_activities` adopts an activity by title when its old
+WFP row is gone from the sheet, so an upload with new row ids keeps the activities and
+their accomplishments instead of creating duplicates.
+
+## Update 6 — one workbook, savings in the totals, safer saves (2026-12-02)
+
+**Workbook.** WFP, Savings and Allotments are the tabs of one workbook (top tab group
+*Working files*, and Excel-style tabs under the sheet). Their unsaved changes live together
+(`useWorkbook`), recalculate across tabs as you type, survive switching Finance tabs, and are
+stored by one Save. *Insert from* beside the formula bar picks cells on another tab.
+Inserting or deleting rows or columns moves the other tabs' references to them
+(`structuralChanges` + `followChanges`); a deleted target becomes `#REF!`. Exports keep
+formulas between tabs of the same workbook live.
+
+**Savings in the WFP.** Two rows under GRAND TOTAL: *FROM SAVINGS* sums the Savings tab's
+amount for obligation, total obligation, for disbursement and total disbursement
+(`IFERROR(SUMIFS(Savings!J:J, Savings!A:A, "<>TOTAL"), 0)`) and takes the amount programmed
+from savings off the balance; *TOTAL WITH SAVINGS* adds them to GRAND TOTAL with the budget
+unchanged. Data rows start at row 6 (index 5). WFPs saved before this get the rows when
+loaded (`withSavingsRows`, fixed row ids), and keep them on the next save. `wfpTotals`, the
+dashboard (headline cards, a *From savings* bar by phase) and the Document view include
+them. The Savings tab's *Object of Expenditure* is a dropdown of the WFP's objects, the UACS
+account titles and values already typed.
+
+**Concurrent saves.** The workbook remembers the version each tab started from. When
+`save_finance_sheet` reports that someone saved first (`40001`), the client loads the newer
+version and merges cell by cell (`mergeSheets`): edits to different cells combine; the same
+cell changed on both sides, or rows/columns added or removed on both sides, stop the save with
+the cells named. Remarks and statuses written from other pages go through the same check.
+
+**View-only sheets.** Cards have a three-level heading (kind, title, context) and open a
+dialog with every detail; remarks typed there go into the WFP (or Savings) row's Remarks
+column, or into the workbook's unsaved changes when there are any. Procurement steps show
+only what the WFP marks (a later step no longer ticks earlier ones). "For obligation"
+(Amount for Obligation) and "Total obligation" are shown apart.
+
+**Reports.** *Physical & Financial Accomplishment* reads the WFP (budget, obligated,
+disbursed, phase, status) and the monthly targets and accomplishments of Activities
+(Physical). Reports that still read packages and Phase 7 ORS/DV records are marked
+*Package records*.
+
+**Grid.** Selected cells are tinted with a ring on the active cell, selected row numbers and
+column letters are highlighted, and the grid sizes itself to the window so its bottom
+scrollbar and totals are always on screen. `IFERROR`/`IFNA` now catch errors raised while
+evaluating their argument (e.g. a missing sheet).

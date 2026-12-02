@@ -49,6 +49,15 @@ describe('finance sheets', () => {
       expect((await contents(s, a)).data.name).toBe('start')
     }))
 
+  it('keeps the savings beside the WFP as a sheet of its own', () =>
+    inTx(db, async (s) => {
+      await asWriter(s)
+      const wfp = await create(s, 'WFP')
+      const savings = await create(s, 'savings')
+      expect(savings).not.toBe(wfp)
+      await expect(create(s, 'notes')).rejects.toThrow()
+    }))
+
   it('saves, counts versions and keeps the previous version', () =>
     inTx(db, async (s) => {
       await asWriter(s)

@@ -10,16 +10,16 @@ function wfp() {
   let s = sheetFromTemplate('WFP')
   s = pasteText(
     s,
-    { r: 3, c: 0 },
+    { r: 5, c: 0 },
     tsv([
       ['Phase 1'],
       ['', 'Training on composting', '', 'Training', 1, 'Training Expense', 100000],
-      ['', '', '', '', '', '', '', 60000, '', '', '256-1', 'GM Hotel', 'meals', 60000],
+      ['', '', '', '', '', '', '', '', '', '', '', 60000, '', '', '256-1', 'GM Hotel', 'meals', 60000],
       ['', '', '', '', '', 'CO: Equipment', 50000],
-      ['', '', '', '', '', '', '', 45000, '', '', '254-9', 'Agri Supply', 'shredder'],
+      ['', '', '', '', '', '', '', '', '', '', '', 45000, '', '', '254-9', 'Agri Supply', 'shredder'],
     ]),
   ).sheet
-  return typeInto(s, 5, 14, 'TRUE')
+  return typeInto(s, 7, 18, 'TRUE')
 }
 
 describe('reflecting the WFP into other sheets', () => {
@@ -60,9 +60,9 @@ describe('reflecting the WFP into other sheets', () => {
     ors = typeInto(ors, 1, 1, 'ORS-2026-001')
 
     // The amount changes in the WFP; the second PO is removed.
-    s = typeInto(s, 5, 7, '58000')
-    s = typeInto(s, 7, 11, '')
-    s = typeInto(s, 7, 10, '')
+    s = typeInto(s, 7, 11, '58000')
+    s = typeInto(s, 9, 15, '')
+    s = typeInto(s, 9, 14, '')
     const again = reflectInto('obligations', ors, items(s))!
     expect([again.added, again.updated, again.removed]).toEqual([0, 1, 1])
     const ev = evalOf('ORS', again.sheet)

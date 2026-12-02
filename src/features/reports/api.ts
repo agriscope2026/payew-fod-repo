@@ -63,7 +63,7 @@ export function useAccomplishmentReport(s: ReportScope) {
     queryKey: [...reportsKey, 'accomplishment', s],
     enabled: ready(s),
     queryFn: async () => {
-      const [acts, fin, prog] = await Promise.all([
+      const [acts, fin, prog, phys] = await Promise.all([
         supabase
           .from('v_activities')
           .select('*')
@@ -82,10 +82,45 @@ export function useAccomplishmentReport(s: ReportScope) {
           .select('*')
           .in('program_id', s.programIds)
           .eq('fiscal_year_id', s.fiscalYearId!),
+        // Physical targets and accomplishments by month, and the WFP's money.
+        supabase
+          .from('activity_physical')
+          .select(
+            'activity_id, monthly_targets, monthly_done, wfp_row_id, wfp_removed_at, wfp_budget, wfp_obligated, wfp_disbursed, wfp_phase, wfp_status',
+          ),
       ])
       const f = new Map(check(fin).map((x) => [x.activity_id, x]))
       const p = new Map(check(prog).map((x) => [x.activity_id, x]))
-      return check(acts).map((a) => ({ ...a, fin: f.get(a.id), progress: p.get(a.id) }))
+      const ph = new Map(check(phys).map((x) => [x.activity_id, x]))
+      const total = (xs: unknown) =>
+        Array.isArray(xs) ? xs.reduce((sum: number, v) => sum + (Number(v) || 0), 0) : 0
+      return check(acts).map((a) => {
+        const x = ph.get(a.id)
+        const inWfp = !!x?.wfp_row_id && !x.wfp_removed_at
+        const target = total(x?.monthly_targets)
+        const done = total(x?.monthly_done)
+        const budget = inWfp ? Number(x!.wfp_budget ?? 0) : Number(a.budget_amount ?? 0)
+        const obligated = inWfp
+          ? Number(x!.wfp_obligated ?? 0)
+          : Number(f.get(a.id)?.obligated ?? 0)
+        const disbursed = inWfp
+          ? Number(x!.wfp_disbursed ?? 0)
+          : Number(f.get(a.id)?.disbursed ?? 0)
+        return {
+          ...a,
+          progress: p.get(a.id),
+          inWfp,
+          phase: x?.wfp_phase ?? null,
+          wfpStatus: x?.wfp_status ?? null,
+          // Monthly figures from Activities (Physical) when there are any.
+          target: target > 0 ? target : a.target_quantity,
+          accomplished: target > 0 ? done : (p.get(a.id)?.quantity_accomplished ?? null),
+          budget,
+          obligated,
+          disbursed,
+          utilization: budget > 0 ? (obligated / budget) * 100 : null,
+        }
+      })
     },
   })
 }

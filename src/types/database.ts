@@ -92,6 +92,7 @@ export type NotificationRow = {
 
 export type FinanceSheetKind =
   | 'WFP'
+  | 'savings'
   | 'PPMP'
   | 'APP'
   | 'allotments'

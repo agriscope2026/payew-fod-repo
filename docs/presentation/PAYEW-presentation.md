@@ -4,7 +4,7 @@ Author and presenter: **Alfred Brandon N. Calawa**
 
 Audience: DA-CAR FOD leadership and program staff (non-technical). Every diagram below is Mermaid, so it can be edited and re-rendered. GitHub and VS Code preview it, or paste a block into <https://mermaid.live> to export a PNG or SVG.
 
-**Status, for honest framing:** all twelve build phases are implemented and covered by 200 automated tests, on test data. The system is **not yet deployed to production**. Items marked *Next* or *To decide* are not built or not yet decided.
+**Status, for honest framing:** all twelve build phases and the finance-sheets addendum are implemented and covered by more than 300 automated tests. The AMIA FY 2026 WFP is loaded on the development system. The system is **not yet deployed to production**. Items marked *Next* or *To decide* are not built or not yet decided.
 
 ---
 
@@ -14,7 +14,7 @@ Audience: DA-CAR FOD leadership and program staff (non-technical). Every diagram
 
 | Plan | Carry out | Buy & pay | Report |
 | --- | --- | --- | --- |
-| Work & financial plans (WFP), procurement plans (PPMP, APP), budget allotments per program and year | Activities move through set stages with checklists, documents, progress updates and issues | Each supplier's package: award → delivery → inspection → obligation (ORS) → payment (DV) | Live dashboard, nine Excel-ready reports, calendar, personal task list |
+| The WFP workbook (WFP, Savings, Allotments), typed like Excel, per program and year | Activities (Physical) come from the WFP: monthly targets and accomplishments, plus each activity's workflow | Purchases and payments are typed on the WFP rows; the PPMP, APP, ORS and DV registers build themselves from it | Live dashboard, Excel-ready reports and DA-styled exports, calendar, personal task list |
 
 - **Five programs:** AMIA · APA · HVC · RICE · CORN
 - **Three roles:** superadmin, program admin, program staff
@@ -29,10 +29,10 @@ flowchart LR
     BEN["Beneficiaries<br/><small>farmers' groups served</small>"]
     SUP["Suppliers<br/><small>shared list, ratings</small>"]
 
-    PLAN["Planning & budget<br/><small>WFP · PPMP · APP · allotments</small>"]
+    PLAN["WFP workbook<br/><small>WFP · Savings · Allotments</small>"]
     ACT["Activities<br/><small>stages, checklists, documents</small>"]
     PKG["Procurement packages<br/><small>one per supplier, in parallel</small>"]
-    FIN["Finance tracker<br/><small>ORS · deliveries · payments</small>"]
+    FIN["Built from the WFP<br/><small>PPMP · APP · ORS · DV</small>"]
     REP["Dashboard & reports<br/><small>live figures · Excel exports</small>"]
 
     MON["Monitoring<br/><small>approvals, progress, issues</small>"]
@@ -44,7 +44,7 @@ flowchart LR
 
     subgraph SHARED["Shared by all modules"]
         direction LR
-        S1[Documents] ~~~ S2[Notifications & directives] ~~~ S3[My Tasks & calendar] ~~~ S4[Announcements] ~~~ S5[Audit log]
+        S1[Files & Links] ~~~ S2[Notifications & directives] ~~~ S3[My Tasks & calendar] ~~~ S4[Announcements] ~~~ S5[Audit log]
     end
 ```
 
@@ -58,7 +58,7 @@ flowchart LR
 flowchart LR
     subgraph BUDGET["Program & budget"]
         direction TB
-        S1["1 · Plan<br/><small>WFP, PPMP, APP approved</small>"]
+        S1["1 · Plan<br/><small>WFP typed; PPMP & APP built from it</small>"]
         S2["2 · Allot<br/><small>SARO / sub-allotments</small>"]
         S1 --> S2
     end
@@ -69,8 +69,8 @@ flowchart LR
         direction TB
         S4["4 · Procure<br/><small>request, quotations, award</small>"]
         S5["5 · Deliver & inspect<br/><small>DR, IAR</small>"]
-        S6["6 · Obligate<br/><small>ORS</small>"]
-        S7["7 · Pay<br/><small>DV, staged payments OK</small>"]
+        S6["6 · Obligate<br/><small>on the WFP row → ORS register</small>"]
+        S7["7 · Pay<br/><small>on the WFP row → DV register</small>"]
         S4 --> S5 --> S6 --> S7
     end
     subgraph RESULTS["Results"]
@@ -82,7 +82,8 @@ flowchart LR
 
 *Notes:*
 - Per package, the ORS can also come **before** delivery, at award. Admins set the order per package.
-- Money checks at steps 5–7: ORS ≤ contract, budget and allotment; payment ≤ unpaid ORS. The admin chooses *warn* or *block*.
+- Steps 6–7 are typed on the WFP row of the purchase (PO No., supplier, amounts, *Paid*). The ORS and DV registers, the PPMP and the APP build themselves from the WFP.
+- Items paid from savings go in the Savings tab; their obligations and payments count in the WFP's TOTAL WITH SAVINGS and on the dashboard, while the approved budget stays the same.
 - The activity's "Procurement & Implementation" stage completes by itself when all its packages are closed or cancelled.
 
 ---
@@ -150,10 +151,10 @@ flowchart LR
 | 3 | **The main modules and how they connect** (diagram 2) | Read the middle row left to right: plans and budget → activities → supplier packages → finance tracker → dashboard and reports. Above: shared beneficiary and supplier lists. Below: monitoring. Bottom band: what every module shares. |
 | 4 | **From plan to payment to report** (diagram 3) | Eight steps. Budget (1–2), activity (3), each supplier's package (4–7), results (8). Steps 4–7 repeat per supplier and don't wait for each other. The ORS may come before delivery, set per package. |
 | 5 | **One activity, many suppliers** (illustrative example) | A training buys meals, lodging, transport and venue from different suppliers. Each package has its own ten steps: meals can be paid while transport is still collecting quotations. The activity moves on by itself when all packages are closed or cancelled; an admin can override with a recorded reason. *Example names are illustrative.* |
-| 6 | **Built-in checks keep the record reliable** | Money checks (warn or block); approvals for schedule- and money-changing requests, applied automatically when approved; daily 7:00 reminders with three-level escalation; full audit log and restorable Trash. |
+| 6 | **Built-in checks keep the record reliable** | One place to type money (the WFP), with the PPMP, APP, ORS and DV always matching it; concurrent edits merged cell by cell; approvals for schedule- and money-changing requests, applied automatically when approved; daily 7:00 reminders with three-level escalation; full audit log and restorable Trash. |
 | 7 | **Who uses PAYEW** (diagram 4) | Superadmin, program admin, program staff. Requests go up one level for a decision; nobody decides their own. Directives and overdue notices come down. Staff edit only if allowed. Access limits are enforced by the database. |
 | 8 | **How it runs** (diagram 5) | Three hosted services, nothing to install: web app on Vercel, data and sign-in on Supabase, files on Cloudflare R2. Access rules are checked on the server. Files go straight to private storage through links that expire within ten minutes. |
-| 9 | **Where we are** | *Built and tested:* all twelve phases, 200 automated tests, on test data. *Before go-live (Next):* set up production services; import the official PSA (PSGC) location list; create the fiscal year and user accounts; verify UACS codes. *To decide:* pilot programs and training dates. *Later, optional:* two-step sign-in for superadmins; stricter browser security policy. |
+| 9 | **Where we are** | *Built and tested:* all twelve phases and the finance-sheets addendum, more than 300 automated tests; the AMIA FY 2026 WFP is loaded on the development system. *Before go-live (Next):* set up production services; import the official PSA (PSGC) location list; create the fiscal year and user accounts; verify UACS codes. *To decide:* pilot programs and training dates. *Later, optional:* two-step sign-in for superadmins; stricter browser security policy. |
 | 10 | **Every peso, every step, tracked.** (closing) | Next: production setup → locations and accounts → pilot → rollout. Decisions needed: pilot programs [__], go-live date [__], owner of user accounts and master lists [__]. Questions. |
 
 Placeholders in square brackets, like `[Date]`, `[Contact person]` and `[__]`, are for you to fill in.

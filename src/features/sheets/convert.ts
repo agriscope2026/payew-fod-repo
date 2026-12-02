@@ -4,7 +4,7 @@
 import { isError, type Scalar } from './formula'
 import { setCells, type CellUpdate, type ColumnRole, type Evaluator, type Sheet } from './model'
 import { matchActivity } from './match'
-import { WFP_STATUSES, wfpTemplate } from './templates'
+import { WFP_COLUMNS, WFP_FIRST_ROW, WFP_STATUSES, wfpTemplate } from './templates'
 import { headerLabels, headerRowCount, resolveRoles } from './wfp'
 
 const text = (v: Scalar) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
@@ -234,29 +234,30 @@ export function convertAwfp(
   while (rows.length && !hasFigures(rows[rows.length - 1])) rows.pop()
 
   const sheet = wfpTemplate(Math.max(40, rows.length + 20))
-  const first = 3
+  const first = WFP_FIRST_ROW
   const updates: CellUpdate[] = []
   rows.forEach((o, i) => {
     const r = first + i
     const put = (c: number, v: string | number | boolean | null | undefined) => {
       if (v !== undefined && v !== null && v !== '') updates.push({ r, c, cell: { v } })
     }
-    put(0, o.phase)
-    put(1, o.pap)
-    put(2, o.sub)
-    put(3, o.unit)
-    put(4, o.target)
-    put(5, o.object)
-    put(6, o.budget)
-    put(7, o.forObligation)
-    put(8, o.obligated)
-    put(10, o.po)
-    put(11, o.supplier)
-    put(12, o.particulars)
-    put(13, o.forDisbursement)
-    if (o.paid) updates.push({ r, c: 14, cell: { v: true } })
-    put(16, o.status)
-    put(17, o.remarks)
+    const C = WFP_COLUMNS
+    put(C.phase, o.phase)
+    put(C.pap, o.pap)
+    put(C.sub, o.sub)
+    put(C.unit, o.unit)
+    put(C.target, o.target)
+    put(C.object, o.object)
+    put(C.budget, o.budget)
+    put(C.for_obligation, o.forObligation)
+    put(C.obligated, o.obligated)
+    put(C.po_no, o.po)
+    put(C.supplier, o.supplier)
+    put(C.particulars, o.particulars)
+    put(C.for_disbursement, o.forDisbursement)
+    if (o.paid) updates.push({ r, c: C.paid, cell: { v: true } })
+    put(C.status, o.status)
+    put(C.remarks, o.remarks)
   })
   // setCells keeps each column's formats from the template.
   const physical: Record<string, number[]> = {}

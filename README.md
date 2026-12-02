@@ -14,8 +14,9 @@ the money level by level: **allotment → obligation → disbursement → balanc
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Frontend | Vite, React 19, TypeScript (strict), React Router 7, TanStack Query, Tailwind CSS 4 + shadcn-style components (Radix), React Hook Form + Zod |
 | Backend  | Supabase (Postgres, Auth, RLS, Realtime, Edge Functions, pg_cron)                                                                            |
-| Files    | Cloudflare R2 via presigned URLs from an Edge Function (Phase 3)                                                                             |
-| Hosting  | Cloudflare Pages                                                                                                                             |
+| Sheets   | Own Excel-like grid and formula engine, `@formulajs/formulajs` (MIT) for Excel functions, ExcelJS (MIT) and SheetJS for .xlsx in and out    |
+| Files    | Cloudflare R2 via presigned URLs from an Edge Function (attachments); Files and Links keeps Google Drive links until storage is available |
+| Hosting  | Vercel (a Cloudflare Workers build also runs on each push)                                                                                  |
 
 ## Build status
 
@@ -33,9 +34,10 @@ the money level by level: **allotment → obligation → disbursement → balanc
 | 9     | Dashboard: KPI cards with RAG thresholds, cumulative obligation/disbursement vs allotment, by expense class, activity & package status, Needs attention, overdue activities/packages with "Send Overdue Notice", pending deliveries, packages by stage, spending by supplier/category, procurement savings, obligated-but-undelivered / delivered-but-unpaid, obligation aging, compliance scorecard | ✅ |
 | 10    | My Tasks inbox (stages, checklist tasks, directives, approvals, issues), Calendar (month/agenda; activity, stage, package solicitation/award/delivery/payment, directive and issue dates; package events by category with show/hide), Reports (BUR with activity → package → supplier drill-down, accomplishment, procurement status, supplier performance, supplier awards & payments, savings, payables, beneficiaries, compliance) with Excel export and print | ✅ |
 | 11    | Announcements (all programs or one program, scheduled/expiring, pinned, read tracking, notifications), Audit Log viewer with field-level diffs, central Trash (restore anything soft-deleted, unarchive programs, reopen fiscal years), Profile (details, photo, recent activity), User Guide (tutorials incl. multiple suppliers/packages, FAQ, glossary) | ✅ |
+| D     | **Addendum D:** finance as Excel-like sheets. The **WFP workbook** (WFP, Savings and Allotments tabs, formulas between tabs, one Save, merge on concurrent saves) is the working file; the **PPMP, APP, ORS and DV** are view-only cards and documents built from it. WFP rows become **Activities (Physical)** with monthly targets and accomplishments. DA-styled .xlsx export, upload only in the template's columns, hide/unhide, outline, dashboard cards from cells, default WFP dashboard, **Files and Links** with QR codes | ✅ |
 | 12    | Seed scenarios (B7, incl. staged payments, announcements), roll-up and hardening tests, production reference data, PSGC location import, first-superadmin bootstrap, post-deploy checklist, CI, Vercel security headers, deployment guide | ✅ |
 
-Spec addenda live in [docs/spec/](docs/spec/).
+Spec addenda live in [docs/spec/](docs/spec/). Addendum D ([finance sheets](docs/spec/addendum-d-finance-sheets.md)) replaces the record-based finance of Phase 7 for day-to-day work; the Phase 7 tables and RPCs remain and feed the reports marked *Package records*.
 
 ## Folder structure
 
@@ -141,7 +143,8 @@ Upload flow: the browser asks the `files` function for a ticket. The function ch
 
 - Allowed types and max size come from Settings → System → File uploads. The hard cap is 25 MB.
 - Object keys: `{PROGRAM|shared}/{year}/{attachment-id}/{safe-name}`. The bucket stays private.
-- `<AttachmentsPanel entityType entityId programId canUpload />` attaches files to any record. Those files also appear in Documents under "Attached to records".
+- `<AttachmentsPanel entityType entityId programId canUpload />` attaches files to any record.
+- The Documents page has been replaced by **Files and Links** (`/library`): presentations, spreadsheets, documents, pictures, folders and YouTube links from Google Drive, viewed inside PAYEW, each with a QR code (scan, or download as PNG). Uploading there waits for file storage.
 - Versions share a `version_group_id`. "Move to Trash" hides every version from staff, and admins can restore them.
 
 R2 setup: a private bucket, a CORS rule allowing `GET, PUT, HEAD` from your app origins (header `content-type`, expose `ETag`), and an R2 API token with *Object Read & Write* on that bucket. The secrets go in `supabase/functions/.env` locally, or `supabase secrets set` in production:
@@ -162,6 +165,7 @@ R2 setup: a private bucket, a CORS rule allowing `GET, PUT, HEAD` from your app 
 - **Stage moves** go through `activity_stage_action()` (start / complete / skip / reopen). It enforces order, permissions, fiscal-year locks, required fields, required checklist items and sub-steps, and logs every move. Required documents become checklist items, which tick automatically when a file of that document type is attached.
 - **Delayed / overdue** is computed in the `v_activities` view (Asia/Manila calendar): an activity is overdue when its due date has passed, and delayed when it is overdue or its current stage is past its planned end.
 - **Codes** are assigned per program and year (`HVC-2026-0001`).
+- **Activities (Physical)** lists the activities of the WFP by phase with monthly and quarterly targets or accomplishments (table or cards), a cumulative chart, and each activity's workflow. New activities are added in the WFP. Missing workflow fields and documents only warn; the activity's status is the WFP's Status column and can be set from either side.
 
 ## Comments, directives & notifications (Phase 6)
 
@@ -180,15 +184,20 @@ R2 setup: a private bucket, a CORS rule allowing `GET, PUT, HEAD` from your app 
 - **Suppliers** are shared by all programs (everyone reads; superadmins/program admins edit; only superadmins blacklist). Bank details and performance remarks are admin-only. The daily sweep warns admins 30 days before supplier papers expire.
 - The classic 11-stage workflow stays available for single-supplier activities; existing activities keep it until switched.
 
-## Finance (Phase 7)
+## Finance: the WFP workbook (Addendum D)
 
-- **Add data (Google Sheet, file or manual).** WFP/PPMP/APP, Allotments, the ORS and DV registers, and Activities each have an *Add data* button. Paste a link to a sheet shared as "Anyone with the link", upload an Excel/CSV file, or type rows in. Map the columns, review and edit every row, then *Proceed and save*; each batch saves all-or-nothing. Templates can be changed, saved, shared and downloaded as `.xlsx`. Import ORS before the DVs charged to them; each DV row pays one ORS.
-- **Plans.** Finance → *WFP / PPMP / APP* opens one sheet per program and year in an Excel-like grid (arrow keys, type to edit, Ctrl+C/Ctrl+V with Excel, Shift-select, import/export .xlsx). Amount = qty × unit cost; rows whose monthly schedule doesn't add up to the amount are flagged. PPMP/APP rows can be tagged to a package. Draft → Submit → Approve (program admin); approved plans are read-only until reopened.
-- **Allotments** (SARO/SAA, realignments ±, reversions −) are entered by program admins; obligations are checked against the allotment of their expense class.
-- **Package Financial Tracker** (package → *Finance* tab): many ORS (optionally per delivery), many deliveries (partial, with items, DR/IAR, accepted/rejected), many DVs each charged to one or more ORS (staged payments, tax withheld, net). It shows obligated %, accepted %, paid %, unobligated balance, *obligated-but-undelivered* and *delivered-but-unpaid* (payables). The activity *Finance* tab rolls packages up (drill-down by package/supplier) and records activity-level expenses (honoraria, direct payments).
-- **Validations** (`save_obligation`, `save_delivery`, `save_disbursement`): ORS ≤ contract (or ABC), ORS ≤ activity budget, ORS ≤ allotment, deliveries ≤ contract, DV ≤ unpaid ORS. Settings → *validation strictness* decides: **block** rejects, **warn** saves and records the warning on the record (shown as flags). Delivering before any ORS on an *obligate-first* package needs an exception remark. Paying beyond accepted deliveries is flagged as an advance payment.
-- **Savings** = ABC − contract is suggested automatically on award (and re-suggested when the contract changes); program admins confirm or dismiss under Finance → *Savings*.
-- **Reminders** (`run_finance_reminders`, pg_cron `payew-finance-reminders`): deliveries due tomorrow, late deliveries, and accepted deliveries unpaid for 7+ days.
+The Work and Financial Plan is the one place money is typed. Everything else follows it.
+
+- **Working files.** Finance → *Working files* holds three tabs of one workbook: **WFP**, **Savings** and **Allotments**. Each is an Excel-like sheet (formulas, formats, merge, freeze, dropdowns, checkboxes, hide/unhide rows and columns, outline by phase and project, undo, paste from Excel). Unsaved changes of every tab are kept together and recalculate across tabs; one Save stores them all. Formulas can read the other tabs (`=SUMIF(Savings!B:B, B15, Savings!D:D)`), *Insert from* picks cells on another tab, and inserting or deleting rows keeps other tabs' references on the same cells.
+- **WFP template v4** (DA-CAR AWFP): Phase / Component, Projects, Activities, Unit of Measure, Annual Target, Object of Expenditure, Annual Budget, *Procurement Status* (PPMP / APP, PR Prepared, RFQ Status, PO Prepared), Obligation, Purchase Order, Disbursement, Status, Remarks. Under GRAND TOTAL, **FROM SAVINGS** and **TOTAL WITH SAVINGS** bring in the Savings tab's obligations and payments; the budget stays as approved.
+- **Savings** holds items paid from balances of WFP items (Source of Savings and Object of Expenditure are dropdowns). It never changes the WFP's budget; its obligations and payments count in the WFP totals, the dashboard and the registers (marked *From savings*).
+- **View-only sheets.** The **PPMP** (one card per general description, by UACS code), **APP** (one per activity, with procurement steps), **ORS register** and **DV register** are built from the saved WFP and Savings, shown as Cards or Document, exported as .xlsx, and stored on every save. Cards open in a dialog; remarks typed there are saved in the Remarks column of the WFP (or Savings) row.
+- **Activities (Physical).** WFP rows with a project title and a unit of measure become activities (`sync_wfp_activities`), with monthly targets and accomplishments (BED 2) and the WFP's budget, obligated, disbursed, phase and status. Uploading the WFP again re-links them by title.
+- **Uploads** must have the template's columns (or the DA-CAR AWFP form, which is converted). They open as a draft to clean up, then *Finalize*. The last 30 versions are kept.
+- **Concurrent saves.** Sheets carry a version. When someone else saved first, PAYEW merges the two versions cell by cell (`mergeSheets`) and saves again; it stops only when both changed the same cell, or both added or removed rows.
+- **Export** writes a DA-branded workbook: letterhead with the DA-RFO-CAR logo, dropdown and checkbox validations, hidden rows and columns, phases as Excel groups, and formulas between the WFP and Savings tabs kept live.
+
+The Phase 7 record-based finance (package Financial Tracker, ORS/DV forms, warn/block validations, payables, savings confirmations, finance reminders) is no longer reachable from the menus; its tables, RPCs and reminders are still installed.
 
 ## Approvals, progress & issues (Phase 8)
 
@@ -206,6 +215,7 @@ R2 setup: a private bucket, a CORS rule allowing `GET, PUT, HEAD` from your app 
 - **Charts**: cumulative ORS/DV by month against the allotment; allotment/obligated/disbursed per expense class; packages by the phase of their current step; top suppliers (contract vs paid); spending per procurement category (ABC, contract, paid); unpaid ORS by age (0–30, 31–60, 61–90, 90+ days). Hover or focus any bar or point for the exact amounts.
 - **Lists**: overdue activities and packages (most days late first) with *Send Overdue Notice* for program admins; deliveries scheduled in the next 30 days and late ones.
 - **Needs attention**: your unanswered directives, approvals you can decide, overdue stages/tasks assigned to you, high/critical and overdue issues, payables unpaid 7+ days, flagged finance records, plans and savings awaiting an admin, suppliers with open packages and expiring papers.
+- **Default layout** (Addendum D): WFP budget, obligated, disbursed and unobligated balance (savings included), budget/obligated/disbursed by phase, activities by WFP status, physical targets vs accomplishments, targets by quarter, and the largest activities. The earlier record-based panels are off by default and available under *Customize*.
 - **Customizable dashboard.** *Customize* lets each user choose cards, drag them into position and resize them. The layout is saved per account; a superadmin can set the default others start with.
 - **Compliance scorecard** per program: activities on schedule, ongoing activities with a progress update within the configured days, directives answered by their due date, obligation and disbursement rates, plans approved (of WFP/PPMP/APP), open high/critical issues.
 
@@ -216,7 +226,8 @@ R2 setup: a private bucket, a CORS rule allowing `GET, PUT, HEAD` from your app 
 - **Reports** (`/reports`) follow the FY and program selector, filter and sort in place, export the visible rows to Excel and print cleanly (navigation is hidden on paper):
   - *Budget Utilization* — by expense class, then activity → package → supplier
   - *Payables*, *Procurement Savings*
-  - *Physical & Financial Accomplishment*, *Beneficiaries Served* (`report_beneficiaries()`), *Compliance*
+  - *Physical & Financial Accomplishment* (from the WFP and Activities (Physical)), *Beneficiaries Served* (`report_beneficiaries()`), *Compliance*
+  - Reports marked *Package records* (Budget Utilization, Payables, Savings, Procurement Status, Supplier reports) read packages and the Phase 7 ORS/DV records, which the WFP does not fill
   - *Procurement Status* per package, *Supplier Performance* and *Supplier Awards & Payments* (`report_suppliers()`; ratings only for admins)
 
 ## Announcements, Audit Log, Trash, Profile & Guide (Phase 11)

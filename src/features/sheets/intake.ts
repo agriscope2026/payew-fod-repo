@@ -16,7 +16,12 @@ import {
   type Sheet,
   type SheetKind,
 } from './model'
-import { sheetFromTemplate, templateDataStart, templateHeaders } from './templates'
+import {
+  SAVINGS_ROW_LABEL,
+  sheetFromTemplate,
+  templateDataStart,
+  templateHeaders,
+} from './templates'
 import { resolveRoles, wfpActivities } from './wfp'
 
 const norm = (s: string) =>
@@ -80,7 +85,9 @@ export function fillTemplate(
     const values = check.columns.map((c) => ev.value(name, r, c))
     if (values.some((v) => SIGNATORIES.test(text(v)))) break
     const first = values.find((v) => text(v) !== '')
-    if (typeof first === 'string' && TOTAL.test(first)) continue
+    // Totals and the savings rows are rebuilt by the template.
+    if (typeof first === 'string' && (TOTAL.test(first) || text(first) === SAVINGS_ROW_LABEL))
+      continue
     if (values.every((v) => v === null || v === '' || v === false)) continue
     rows.push(r)
   }

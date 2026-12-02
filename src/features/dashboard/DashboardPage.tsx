@@ -194,6 +194,12 @@ export default function DashboardPage() {
             obligated: wfp.obligated + t.obligated,
             forDisbursement: wfp.forDisbursement + t.forDisbursement,
             disbursed: wfp.disbursed + t.disbursed,
+            savings: {
+              forObligation: wfp.savings.forObligation + t.savings.forObligation,
+              obligated: wfp.savings.obligated + t.savings.obligated,
+              forDisbursement: wfp.savings.forDisbursement + t.savings.forDisbursement,
+              disbursed: wfp.savings.disbursed + t.savings.disbursed,
+            },
           }
         : t
     }
@@ -346,12 +352,26 @@ export default function DashboardPage() {
         >
           <BulletBars
             series={['Budget', 'Obligated', 'Disbursed']}
-            rows={[...fromActivities.phases].map(([label, v]) => ({
-              key: label,
-              label,
-              values: [v.budget, v.obligated, v.disbursed],
-              note: `${formatPesoCompact(v.budget)} · ${v.budget > 0 ? Math.round((v.obligated / v.budget) * 100) : 0}% obligated`,
-            }))}
+            rows={[
+              ...[...fromActivities.phases].map(([label, v]) => ({
+                key: label,
+                label,
+                values: [v.budget, v.obligated, v.disbursed],
+                note: `${formatPesoCompact(v.budget)} · ${v.budget > 0 ? Math.round((v.obligated / v.budget) * 100) : 0}% obligated`,
+              })),
+              // Items paid from savings: obligations and payments, no budget of their own.
+              ...(values.wfp &&
+              (values.wfp.savings.obligated > 0 || values.wfp.savings.disbursed > 0)
+                ? [
+                    {
+                      key: 'savings',
+                      label: 'From savings',
+                      values: [0, values.wfp.savings.obligated, values.wfp.savings.disbursed],
+                      note: `${formatPesoCompact(values.wfp.savings.obligated)} obligated from savings`,
+                    },
+                  ]
+                : []),
+            ]}
             format={formatPeso}
             emptyText="No activities from the WFP yet."
           />
@@ -402,8 +422,12 @@ export default function DashboardPage() {
     if (id.startsWith('wfp_')) {
       const t = values.wfp
       const rate = (part: number, whole: number) => (whole > 0 ? part / whole : null)
+      const withSavings =
+        t && (t.savings.obligated > 0 || t.savings.disbursed > 0) && id !== 'wfp_budget'
+          ? ` · includes ${formatPesoCompact(id === 'wfp_disbursed' ? t.savings.disbursed : t.savings.obligated)} from savings`
+          : ''
       const source = t
-        ? `WFP sheet${values.wfpSheets > 1 ? `s of ${values.wfpSheets} programs` : ''} · updates when it is saved`
+        ? `WFP sheet${values.wfpSheets > 1 ? `s of ${values.wfpSheets} programs` : ''}${withSavings} · updates when it is saved`
         : 'Shows once a WFP is saved in Finance'
       const card = {
         wfp_budget: {

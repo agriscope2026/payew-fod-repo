@@ -124,9 +124,11 @@ Then run a 10-minute smoke test with a program admin and a staff account:
 
 - [ ] Sign in, sign out, then use "Forgot password" and receive the email
 - [ ] The Dashboard loads for the current fiscal year
-- [ ] Create an activity, add a procurement package and award it to a supplier
-- [ ] Upload a file on the package, then download it. This checks R2, CORS and the Edge Function.
-- [ ] Record an ORS, a delivery and a DV on the package's Finance tab
+- [ ] In Finance → WFP, start from the template, type a phase, a project with a unit of measure and a budget line, and Save. The project appears in Activities (Physical), and its line in the PPMP and APP tabs.
+- [ ] Add a supplier, PO No. and amount for obligation under it and Save. It appears in the ORS register; ticking *Paid* with an amount for disbursement puts it in the DV register.
+- [ ] Export the WFP to Excel and open it: the DA letterhead, dropdowns and the Savings tab are there.
+- [ ] Upload a file on an activity, then download it. This checks R2, CORS and the Edge Function.
+- [ ] In Files and Links, link a Google Drive file shared with "Anyone with the link" and open it.
 - [ ] Post an announcement. The other account sees it and gets a notification.
 - [ ] Export a report to Excel
 - [ ] The next morning, check that the scheduled jobs ran: `select jobname, status, start_time from cron.job_run_details d join cron.job j using (jobid) order by start_time desc limit 10;`

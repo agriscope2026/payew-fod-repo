@@ -29,11 +29,17 @@ export interface ReportMeta {
   description: string
   group: 'Finance' | 'Implementation' | 'Procurement'
   icon: LucideIcon
+  /**
+   * 'records': reads the package, ORS and DV records of the earlier finance module,
+   * which the WFP does not fill. Their figures stay empty while the WFP is used.
+   */
+  source?: 'records'
 }
 
 export const REPORTS: ReportMeta[] = [
   {
     id: 'bur',
+    source: 'records',
     title: 'Budget Utilization Report',
     description:
       'Allotment, obligations and disbursements by expense class, with a drill-down by activity → package → supplier.',
@@ -42,6 +48,7 @@ export const REPORTS: ReportMeta[] = [
   },
   {
     id: 'payables',
+    source: 'records',
     title: 'Payables (delivered but unpaid)',
     description:
       'Accepted deliveries not yet paid, per package and supplier, with days outstanding.',
@@ -50,6 +57,7 @@ export const REPORTS: ReportMeta[] = [
   },
   {
     id: 'savings',
+    source: 'records',
     title: 'Procurement Savings Report',
     description: 'ABC vs contract amount per awarded package and whether the saving was confirmed.',
     group: 'Finance',
@@ -59,7 +67,7 @@ export const REPORTS: ReportMeta[] = [
     id: 'accomplishment',
     title: 'Physical & Financial Accomplishment',
     description:
-      'Per activity: target, latest physical progress, budget, obligated, disbursed and status.',
+      'Per activity, from the WFP and Activities (Physical): physical target and accomplishment, budget, obligated, disbursed, WFP status and workflow.',
     group: 'Implementation',
     icon: ActivityIcon,
   },
@@ -81,6 +89,7 @@ export const REPORTS: ReportMeta[] = [
   },
   {
     id: 'procurement',
+    source: 'records',
     title: 'Procurement Status Report',
     description:
       'Every package: category, mode, supplier, ABC, contract, current step, status and days late.',
@@ -89,6 +98,7 @@ export const REPORTS: ReportMeta[] = [
   },
   {
     id: 'supplier-performance',
+    source: 'records',
     title: 'Supplier Performance Report',
     description: 'Packages closed on time, late and rejected deliveries, and ratings per supplier.',
     group: 'Procurement',
@@ -96,6 +106,7 @@ export const REPORTS: ReportMeta[] = [
   },
   {
     id: 'supplier-awards',
+    source: 'records',
     title: 'Supplier Awards & Payments',
     description: 'Contract amounts awarded, obligated, accepted and paid per supplier.',
     group: 'Procurement',

@@ -89,6 +89,39 @@ describe('sync_wfp_activities', () => {
       ])
     }))
 
+  it('re-links activities by title when the WFP is uploaded again with new row ids', () =>
+    inTx(db, async (s) => {
+      const sheet = await wfp(s)
+      await sync(s, sheet, [item('r1', 'Activity one'), item('r2', 'Activity two')])
+      await s.q(
+        `update public.activity_physical set monthly_done = array[1,0,0,0,0,0,0,0,0,0,0,0]::numeric[]`,
+      )
+      const [{ r }] = await sync(s, sheet, [
+        item('n1', 'Activity one'),
+        item('n2', 'Activity two'),
+        item('n3', 'Activity three'),
+      ])
+      expect(r.created).toBe(1)
+      expect(r.removed).toBe(0)
+      const rows = await s.q<{ title: string; removed: boolean; done: string[] }>(
+        `select a.title, p.wfp_removed_at is not null as removed, p.monthly_done as done
+         from public.activity_physical p join public.activities a on a.id = p.activity_id
+         where p.wfp_sheet_id = $1 order by p.wfp_order`,
+        [sheet],
+      )
+      expect(rows.map((x) => [x.title, x.removed, Number(x.done[0])])).toEqual([
+        ['Activity one', false, 1],
+        ['Activity two', false, 1],
+        ['Activity three', false, 0],
+      ])
+      // Each activity is adopted once, even when two rows share a title.
+      const [{ r: twice }] = await sync(s, sheet, [
+        item('m1', 'Activity one'),
+        item('m2', 'Activity one'),
+      ])
+      expect(twice.created).toBe(1)
+    }))
+
   it('keeps other programs out, and WFP figures read-only for everyone', () =>
     inTx(db, async (s) => {
       const sheet = await wfp(s)

@@ -24,6 +24,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -36,19 +37,23 @@ import { cn } from '@/lib/utils'
 import {
   borderRange,
   clearRange,
+  columnGroups,
   createEvaluator,
   deleteCols,
   deleteRows,
   formulasToValues,
   getCell,
+  hiddenSets,
   insertCols,
   insertRows,
   mergeRange,
   removeEmptyCols,
   removeEmptyRows,
+  setHidden,
   styleRange,
   textToNumbers,
   trimText,
+  unhideAll,
   type BorderPreset,
   type CellStyle,
   type Evaluator,
@@ -117,6 +122,8 @@ export interface SheetEditorProps {
   outlineOf?: (sheet: Sheet, evaluator: Evaluator) => (number | null)[]
   /** Clicking a column total in the bottom row. */
   onTotalCard?: (c: number, evaluator: Evaluator) => void
+  /** Other tabs of the workbook, to pick cells from while writing a formula. */
+  pickSources?: { name: string; sheet: Sheet }[]
 }
 
 /** Toolbar, grid and undo history for one sheet. */
@@ -132,6 +139,7 @@ export function SheetEditor({
   rowExtras,
   outlineOf,
   onTotalCard,
+  pickSources,
 }: SheetEditorProps) {
   const [openRow, setOpenRow] = useState<number | null>(null)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
@@ -158,6 +166,14 @@ export function SheetEditor({
       return next
     })
   /** Collapses every row at or above a level: 0 shows phases only, 1 shows activities too. */
+  // Column groups come from the merged labels over the header (e.g. "Procurement Status").
+  const groups = columnGroups(sheet)
+  const hiddenNow = hiddenSets(sheet)
+  const hiddenCount = hiddenNow.rows.size + hiddenNow.cols.size
+  const isGroupHidden = (g: { from: number; to: number }) => {
+    for (let c = g.from; c <= g.to; c++) if (!hiddenNow.cols.has(c)) return false
+    return true
+  }
   const collapseTo = (level: number) =>
     setCollapsed(
       new Set(
@@ -357,21 +373,54 @@ export function SheetEditor({
         </DropdownMenu>
         {sep}
         <DropdownChoices sheet={sheet} range={range} disabled={readOnly} onChange={change} />
-        {outline.length > 0 && (
+        {(outline.length > 0 || groups.length > 0) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="sm" className="h-8 gap-1 px-2">
                 <ListTreeIcon /> Outline <ChevronDownIcon className="size-3" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => setCollapsed(new Set())}>
-                Expand all
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => collapseTo(1)}>
-                Show phases and activities
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => collapseTo(0)}>Show phases only</DropdownMenuItem>
+            <DropdownMenuContent align="start" className="w-72">
+              {outline.length > 0 && (
+                <>
+                  <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
+                    Rows
+                  </DropdownMenuLabel>
+                  <DropdownMenuItem onSelect={() => setCollapsed(new Set())}>
+                    Expand all
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => collapseTo(1)}>
+                    Show phases and projects
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => collapseTo(0)}>
+                    Show phases only
+                  </DropdownMenuItem>
+                </>
+              )}
+              {groups.length > 0 && (
+                <>
+                  {outline.length > 0 && <DropdownMenuSeparator />}
+                  <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
+                    Column groups (click to hide or show)
+                  </DropdownMenuLabel>
+                  {groups.map((g) => {
+                    const shown = !isGroupHidden(g)
+                    return (
+                      <DropdownMenuCheckboxItem
+                        key={g.from}
+                        checked={shown}
+                        disabled={readOnly}
+                        onSelect={(e) => {
+                          e.preventDefault()
+                          change(setHidden(sheet, 'cols', g.from, g.to, shown))
+                        }}
+                      >
+                        {g.label}
+                      </DropdownMenuCheckboxItem>
+                    )
+                  })}
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -427,6 +476,23 @@ export function SheetEditor({
               }
             >
               Delete selected columns
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => change(setHidden(sheet, 'rows', range.r1, range.r2, true))}
+            >
+              Hide selected rows
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => change(setHidden(sheet, 'cols', range.c1, range.c2, true))}
+            >
+              Hide selected columns
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!sheet.hidden} onSelect={() => change(unhideAll(sheet))}>
+              Show all hidden rows and columns
+              {hiddenCount > 0 && (
+                <span className="text-muted-foreground ml-auto text-xs">{hiddenCount}</span>
+              )}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -517,6 +583,7 @@ export function SheetEditor({
       </div>
 
       <SheetGrid
+        pickSources={pickSources}
         sheet={sheet}
         sheetName={sheetName}
         evaluator={evaluator}

@@ -135,50 +135,72 @@ erDiagram
   }
 ```
 
-## 3. Finance (🔜 Phase 7)
+## 3. Finance: the WFP workbook (✅ Addendum D)
+
+Finance is kept as sheets, one per program, fiscal year and kind. The WFP, Savings and
+Allotments are typed in; the PPMP, APP, ORS and DV are rebuilt from the WFP and Savings on
+every save and only displayed.
 
 ```mermaid
 erDiagram
-  PROGRAMS ||--o{ FINANCE_DOCUMENTS : "PPMP | WFP | APP | OTHER"
-  FINANCE_DOCUMENTS ||--o{ FINANCE_DOCUMENT_VERSIONS : versioned
-  FINANCE_DOCUMENT_VERSIONS ||--o{ FINANCE_SHEETS : contains
-  FINANCE_SHEETS ||--o{ FINANCE_ROWS : "ordered rows (cells jsonb)"
-  FINANCE_ROWS }o--o| ACTIVITIES : "budget link"
-  FINANCE_ROWS }o--o| UACS_CODES : tagged
-  PROGRAMS ||--o{ BUDGET_ALLOCATIONS : "allotment per fund source / expense class"
-  ACTIVITIES ||--o{ OBLIGATIONS : "ORS no., date, amount"
-  OBLIGATIONS ||--o{ DISBURSEMENTS : "DV no., date, amount, payee"
-  ACTIVITIES ||--o{ SAVINGS_REALIGNMENTS : "amount, reason, approval ref"
+  PROGRAMS ||--o{ FINANCE_SHEETS : "one per kind and fiscal year"
+  FISCAL_YEARS ||--o{ FINANCE_SHEETS : ""
+  FINANCE_SHEETS ||--|| FINANCE_SHEET_DATA : "content + upload draft"
+  FINANCE_SHEETS ||--o{ FINANCE_SHEET_VERSIONS : "last 30 saves"
+  FINANCE_SHEETS ||--o{ DASHBOARD_CARDS : "cells shown on the dashboard"
+  FINANCE_SHEETS ||--o{ ACTIVITY_PHYSICAL : "WFP rows → activities"
+  ACTIVITIES ||--|| ACTIVITY_PHYSICAL : "monthly targets & accomplishments"
+  PROGRAMS ||--o{ LINKED_FILES : "Files and Links"
 
-  FINANCE_ROWS {
+  FINANCE_SHEETS {
+    uuid id PK
+    uuid program_id FK
+    uuid fiscal_year_id FK
+    text kind "WFP | savings | PPMP | APP | allotments | obligations | disbursements"
+    text template_key "e.g. wfp-awfp-v4"
+    boolean is_custom "layout changed from the template"
+    int version "optimistic concurrency"
+  }
+  FINANCE_SHEET_DATA {
+    uuid sheet_id PK
+    jsonb data "Sheet: rows, cols, cells by rowId:colId, merges, freeze, roles, lists, hidden"
+    jsonb draft "uploaded table being cleaned up"
+  }
+  ACTIVITY_PHYSICAL {
+    uuid activity_id PK
+    numeric_array monthly_targets "12"
+    numeric_array monthly_done "12"
+    text wfp_row_id "the WFP row it comes from"
+    numeric wfp_budget
+    numeric wfp_obligated
+    numeric wfp_disbursed
+    text wfp_phase
+    text wfp_status "the WFP Status column"
+  }
+  DASHBOARD_CARDS {
     uuid id PK
     uuid sheet_id FK
-    numeric sort_key "fractional index for drag reorder"
-    jsonb cells "column_id → value/formula/format"
-    uuid activity_id FK
-    uuid uacs_code_id FK
-    numeric amount "computed, feeds dashboard views"
+    jsonb range "row and column ids"
+    text agg "sum | average | count | min | max | value"
   }
-  OBLIGATIONS {
+  LINKED_FILES {
     uuid id PK
-    uuid activity_id FK
-    text ors_no
-    date ors_date
-    numeric amount "≥ 0, ≤ allotment (warn/block)"
-  }
-  DISBURSEMENTS {
-    uuid id PK
-    uuid obligation_id FK
-    text dv_no
-    date dv_date
-    numeric amount "≤ obligation"
-    text payee
+    uuid program_id FK
+    text url "https only"
+    text kind "presentation | spreadsheet | document | pdf | image | video | folder | link"
   }
 ```
 
-Grid design: sheet columns live in `finance_sheets.columns jsonb` (id, title, type, width, order);
-each row stores its cells as jsonb keyed by column id. This keeps row/column drag-reorder cheap,
-supports per-version snapshots, and lets SQL views sum the `amount` column for dashboards.
+- **Sheet model.** Cells are keyed by row and column ids, so dashboard cards, links from the
+  registers to WFP rows (`links`) and references between tabs survive inserted rows. Formulas use
+  A1 references and may name another sheet of the same program and year (`Savings!D:D`).
+- **Writes** go through security-definer RPCs: `create_finance_sheet`, `save_finance_sheet`
+  (version check, raises `40001` when someone saved first; the client then merges),
+  `save_finance_sheet_draft`, `finalize_finance_sheet`, `sync_wfp_activities` (creates and
+  updates activities from WFP rows, re-links them by title after an upload).
+- **Phase 7 tables** (`finance_plans`, `allotments`, `obligations`, `deliveries`,
+  `disbursements`, savings) are still installed and read by the reports marked *Package records*;
+  the app no longer writes them.
 
 ## 4. Collaboration & notifications (✅ Phase 6 · 🔜 approvals/announcements in 8, 11)
 

@@ -8,6 +8,7 @@ import { formatValue } from '../display'
 import { isError, type Scalar } from '../formula'
 import { getCell, type Evaluator, type Sheet, type SheetKind } from '../model'
 import { headerLabels, headerRowCount, resolveRoles, wfpActivities, type WfpActivity } from '../wfp'
+import { CardHeading } from './CardHeading'
 import { RowDialog } from './RowDialog'
 
 const text = (v: Scalar) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
@@ -163,8 +164,11 @@ function WfpCards({
         const budget = g.items.reduce((s, a) => s + (a.budget ?? 0), 0)
         return (
           <section key={`${g.phase}-${i}`} className="space-y-2">
-            <h3 className="flex flex-wrap items-baseline gap-x-2 border-b pb-1 text-sm font-semibold">
-              {g.phase}
+            <h3 className="flex flex-wrap items-baseline gap-x-2 border-b pb-1">
+              <span className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
+                Phase
+              </span>
+              <span className="text-sm font-semibold">{g.phase}</span>
               <span className="text-muted-foreground text-xs font-normal">
                 {g.items.length} {g.items.length === 1 ? 'activity' : 'activities'} ·{' '}
                 {formatPeso(budget)}
@@ -173,18 +177,12 @@ function WfpCards({
             <div className={GRID}>
               {g.items.map((a) => (
                 <button key={a.rowId} type="button" className={CARD} onClick={() => onOpen(a.row)}>
-                  <div className="flex items-start gap-2">
-                    <p className="line-clamp-3 min-w-0 flex-1 text-sm font-medium">{a.title}</p>
-                    {a.status && (
-                      <Badge variant="outline" className="shrink-0">
-                        {a.status}
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-muted-foreground text-xs">
-                    Target <b className="text-foreground tabular-nums">{a.target ?? '—'}</b>{' '}
-                    {a.unit ?? ''}
-                  </p>
+                  <CardHeading
+                    kicker="Activity"
+                    title={a.title}
+                    subtitle={`Target ${a.target ?? '—'} ${a.unit ?? ''}`.trim()}
+                    aside={a.status && <Badge variant="outline">{a.status}</Badge>}
+                  />
                   <div className="mt-auto space-y-2 pt-1">
                     <div>
                       <p className="text-muted-foreground text-xs">Budget</p>
@@ -269,7 +267,7 @@ function RowCards({
     <div className={GRID}>
       {cards.map((card) => (
         <button key={card.row} type="button" className={CARD} onClick={() => onOpen(card.row)}>
-          <p className="line-clamp-3 text-sm font-medium">{card.title}</p>
+          <CardHeading kicker={`${name} · row ${card.row + 1}`} title={card.title} />
           <dl className="space-y-1 text-xs">
             {card.fields.slice(0, 8).map((f, i) => (
               <div key={i} className="flex items-baseline justify-between gap-3">

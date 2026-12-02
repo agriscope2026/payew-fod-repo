@@ -13,7 +13,7 @@ describe('accepting uploads', () => {
     let filled = sheetFromTemplate('WFP')
     filled = pasteText(
       filled,
-      { r: 3, c: 0 },
+      { r: 5, c: 0 },
       tsv([
         ['Phase 2'],
         [
@@ -24,14 +24,18 @@ describe('accepting uploads', () => {
           2,
           'Training Expense',
           100000,
+          '',
+          '',
+          '',
+          '',
           100000,
           90000,
         ],
       ]),
     ).sheet
-    filled = typeInto(filled, 4, 13, '40000')
-    filled = typeInto(filled, 4, 14, 'TRUE')
-    filled = typeInto(filled, 4, 16, 'Ongoing')
+    filled = typeInto(filled, 6, 17, '40000')
+    filled = typeInto(filled, 6, 18, 'TRUE')
+    filled = typeInto(filled, 6, 20, 'Ongoing')
     const file = await buildXlsx({
       sheet: filled,
       sheetName: 'WFP',
@@ -87,5 +91,56 @@ describe('accepting uploads', () => {
     expect(check.kind).toBe('mismatch')
     if (check.kind === 'mismatch') expect(check.missing).toContain('SARO / SAA No.')
     expect(checkUpload('WFP', s, 'A', evalOf('A', s)).kind).toBe('mismatch')
+  })
+
+  it('keeps the text of links whose text is formatted, instead of "[object Object]"', async () => {
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet('Sheet1')
+    ws.getCell('A1').value = {
+      text: { richText: [{ text: 'Crisante ' }, { text: 'et.al', font: { underline: true } }] },
+      hyperlink: 'http://et.al/',
+    } as never
+    ws.getCell('A2').value = { text: 'Plain link', hyperlink: 'https://da.gov.ph' }
+    const file = (await wb.xlsx.writeBuffer()) as ArrayBuffer
+    const [tab] = await readSpreadsheet(file, 'x.xlsx')
+    const ev = evalOf(tab.name, tab.sheet)
+    expect([ev.value(tab.name, 0, 0), ev.value(tab.name, 1, 0)]).toEqual([
+      'Crisante et.al',
+      'Plain link',
+    ])
+  })
+
+  it('keeps formulas between the WFP and Savings tabs live in the exported workbook', async () => {
+    let savings = sheetFromTemplate('savings')
+    savings = pasteText(savings, { r: 1, c: 0 }, tsv([['Billboard', '', '', 40000]])).sheet
+    let wfp = sheetFromTemplate('WFP')
+    wfp = typeInto(wfp, 5, 1, '=SUM(Savings!D2:D3)')
+    wfp = typeInto(wfp, 5, 2, '=ORS!H2')
+    const ev = createEvaluator({
+      sheets: new Map([
+        ['WFP', wfp],
+        ['Savings', savings],
+      ]),
+    })
+    const file = await buildXlsx({
+      sheet: wfp,
+      sheetName: 'WFP',
+      evaluator: ev,
+      title: 'WFP',
+      subtitle: 'AMIA',
+      fileName: 'x.xlsx',
+      more: [
+        { sheet: savings, sheetName: 'Savings', evaluator: ev, title: 'Savings', subtitle: '' },
+      ],
+    })
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(file)
+    const cell = wb.getWorksheet('WFP')!.getCell(5 + 1 + 7, 2)
+    expect((cell.value as { formula: string }).formula).toBe('SUM(Savings!D9:D10)')
+    // A sheet that is not in the workbook can only be written as its value.
+    const outside = wb.getWorksheet('WFP')!.getCell(5 + 1 + 7, 3).value as { formula?: string }
+    expect(outside?.formula).toBeUndefined()
   })
 })

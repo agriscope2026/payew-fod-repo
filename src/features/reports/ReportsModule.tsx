@@ -1,8 +1,9 @@
-import { ArrowLeftIcon, ChevronRightIcon, PrinterIcon, SearchXIcon } from 'lucide-react'
+import { ArrowLeftIcon, ChevronRightIcon, InfoIcon, PrinterIcon, SearchXIcon } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { Link, Route, Routes, useParams } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { useWorkspace } from '@/features/workspace/workspace-context'
@@ -50,6 +51,15 @@ function ReportsIndex() {
         title="Reports"
         description="Every report follows the fiscal year and program selector, and exports to Excel or prints."
       />
+      <p className="bg-muted/50 flex items-start gap-2 rounded-md border px-3 py-2 text-sm">
+        <InfoIcon className="text-primary mt-0.5 size-4 shrink-0" />
+        <span>
+          Finance figures now come from the WFP. For budgets, obligations and payments use{' '}
+          <b>Physical &amp; Financial Accomplishment</b>, the Dashboard, or Finance → PPMP, APP, ORS
+          and DV (each exports to Excel). Reports marked <b>Package records</b> read the procurement
+          packages and ORS/DV records of the earlier finance module, which the WFP does not fill.
+        </span>
+      </p>
       {REPORT_GROUPS.map((g) => (
         <section key={g} className="space-y-3">
           <h2 className="text-muted-foreground text-sm font-semibold tracking-wide uppercase">
@@ -64,7 +74,14 @@ function ReportsIndex() {
                       <r.icon className="size-5" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block font-medium group-hover:underline">{r.title}</span>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium group-hover:underline">{r.title}</span>
+                        {r.source === 'records' && (
+                          <Badge variant="outline" className="text-muted-foreground font-normal">
+                            Package records
+                          </Badge>
+                        )}
+                      </span>
                       <span className="text-muted-foreground mt-0.5 block text-sm">
                         {r.description}
                       </span>
@@ -128,6 +145,12 @@ function ReportPage() {
         }
       />
       <p className="text-muted-foreground text-sm print:hidden">{meta.description}</p>
+      {meta.source === 'records' && (
+        <p className="border-warning/40 bg-warning/5 rounded-md border px-3 py-2 text-sm print:hidden">
+          This report reads procurement packages and ORS/DV records, which the WFP does not fill.
+          For figures from the WFP, see Physical &amp; Financial Accomplishment or Finance.
+        </p>
+      )}
       <p className="text-muted-foreground hidden text-xs print:block">
         Generated {formatDateTime(new Date())}
       </p>

@@ -90,9 +90,19 @@ function WfpDocument({ sheet, name, ev }: { sheet: Sheet; name: string; ev: Eval
   const labels = headerLabels(sheet)
   const col = (test: RegExp, not?: RegExp) =>
     labels.findIndex((l) => test.test(l) && !(not && not.test(l)))
-  const poCol = col(/\bpo\b|po no|po #/)
-  const supplierCol = col(/supplier|payee/)
-  const particularsCol = col(/particular/, /program|activit/)
+  const poCol = roles.po_no ?? col(/po no|po #/)
+  const supplierCol = roles.supplier ?? col(/supplier|payee/)
+  const particularsCol = roles.particulars ?? col(/particular/, /program|activit/)
+  /** PPMP / APP, PR, RFQ and PO, as one short line. */
+  const procurement = (r: number) =>
+    [
+      text(at(r, 'procurement')),
+      at(r, 'pr') === true && 'PR ✓',
+      text(at(r, 'rfq')) && `RFQ: ${text(at(r, 'rfq'))}`,
+      at(r, 'po_prepared') === true && 'PO ✓',
+    ]
+      .filter(Boolean)
+      .join(' · ')
   const at = (r: number, role: ColumnRole) =>
     roles[role] === undefined ? null : ev.value(name, r, roles[role]!)
   const raw = (r: number, c: number) => (c < 0 ? '' : text(ev.value(name, r, c)))
@@ -125,6 +135,7 @@ function WfpDocument({ sheet, name, ev }: { sheet: Sheet; name: string; ev: Eval
           (i > a.row && text(at(i, 'sub'))) ||
           text(at(i, 'object')) ||
           raw(i, supplierCol) ||
+          procurement(i) ||
           typeof at(i, 'obligated') === 'number' ||
           typeof at(i, 'for_disbursement') === 'number'
         if (has) details.push(i)
@@ -149,6 +160,7 @@ function WfpDocument({ sheet, name, ev }: { sheet: Sheet; name: string; ev: Eval
                 <tr className="[&_th]:border-b [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium">
                   <th className="w-[30%]">Sub-activity / object of expenditure</th>
                   <th className="!text-right">Budget</th>
+                  <th>Procurement</th>
                   <th className="!text-right">Obligated</th>
                   <th className="w-[26%]">Supplier · PO · particulars</th>
                   <th className="!text-right">For disbursement</th>
@@ -179,6 +191,7 @@ function WfpDocument({ sheet, name, ev }: { sheet: Sheet; name: string; ev: Eval
                       <td className="text-right tabular-nums">
                         {object ? money(at(i, 'budget')) : ''}
                       </td>
+                      <td>{procurement(i)}</td>
                       <td className="text-right tabular-nums">{money(at(i, 'obligated'))}</td>
                       <td>{supplier}</td>
                       <td className="text-right tabular-nums">
@@ -216,12 +229,12 @@ function WfpDocument({ sheet, name, ev }: { sheet: Sheet; name: string; ev: Eval
           <Figure
             label="Obligated"
             value={formatPeso(totals.obligated)}
-            hint={`${pct(totals.obligated, totals.budget)} of budget`}
+            hint={`${pct(totals.obligated, totals.budget)} of budget${totals.savings.obligated > 0 ? ` · incl. ${formatPeso(totals.savings.obligated)} from savings` : ''}`}
           />
           <Figure
             label="Disbursed"
             value={formatPeso(totals.disbursed)}
-            hint={`${pct(totals.disbursed, totals.obligated)} of obligations`}
+            hint={`${pct(totals.disbursed, totals.obligated)} of obligations${totals.savings.disbursed > 0 ? ` · incl. ${formatPeso(totals.savings.disbursed)} from savings` : ''}`}
           />
           <Figure
             label="Unobligated balance"

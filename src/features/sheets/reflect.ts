@@ -3,6 +3,7 @@
 // register, budget lines into the PPMP and activities into the APP. Reflected rows
 // stay linked to their WFP row, so later WFP edits update them; the other columns
 // of those rows (ORS No., dates, mode…) are filled in on the sheet itself.
+import { ppmpGroups, type UacsCode } from './derive'
 import { isError, moveFormula, type Scalar } from './formula'
 import { checkUpload } from './intake'
 import {
@@ -43,16 +44,29 @@ export interface WfpLine {
   particulars: string
   forDisbursement: number
   paid: boolean
+  phase: string
+  /** The activity under the project that the row sits in, if any. */
+  sub: string
+  /** Procurement status: PPMP / APP, PR prepared, RFQ status, PO prepared. */
+  plan: string
+  pr: boolean
+  rfq: string
+  poPrepared: boolean
+  /** The WFP Status of the activity. */
+  status: string
+  remarks: string
+  /** Paid from savings (the Savings sheet), not from the WFP's own budget. */
+  fromSavings?: boolean
 }
 
 export function wfpLines(sheet: Sheet, name: string, ev: Evaluator): WfpLine[] {
   const roles = resolveRoles(sheet)
   const labels = headerLabels(sheet)
-  const find = (test: RegExp, not?: RegExp) =>
-    labels.findIndex((l) => test.test(l) && !(not && not.test(l)))
-  const poCol = find(/\bpo\b|po no|po #/)
-  const supplierCol = find(/supplier|payee/)
-  const particularsCol = find(/particular/, /program|activit/)
+  const find = (role: ColumnRole, test: RegExp, not?: RegExp) =>
+    roles[role] ?? labels.findIndex((l) => test.test(l) && !(not && not.test(l)))
+  const poCol = find('po_no', /po no|po #/)
+  const supplierCol = find('supplier', /supplier|payee/)
+  const particularsCol = find('particulars', /particular/, /program|activit/)
   const at = (r: number, role: ColumnRole) =>
     roles[role] === undefined ? null : ev.value(name, r, roles[role]!)
   const raw = (r: number, c: number) => (c < 0 ? '' : text(ev.value(name, r, c)))
@@ -60,9 +74,12 @@ export function wfpLines(sheet: Sheet, name: string, ev: Evaluator): WfpLine[] {
   const out: WfpLine[] = []
   for (const a of wfpActivities(sheet, name, ev)) {
     let object = ''
+    let sub = ''
     for (let r = a.row; r <= a.lastRow; r++) {
       const own = text(at(r, 'object'))
       if (own) object = own
+      const ownSub = r > a.row ? text(at(r, 'sub')) : ''
+      if (ownSub) sub = ownSub
       out.push({
         rowId: sheet.rows[r].id,
         activity: a.title,
@@ -76,8 +93,61 @@ export function wfpLines(sheet: Sheet, name: string, ev: Evaluator): WfpLine[] {
         particulars: raw(r, particularsCol),
         forDisbursement: num(at(r, 'for_disbursement')),
         paid: at(r, 'paid') === true,
+        phase: a.phase ?? '',
+        sub,
+        plan: text(at(r, 'procurement')),
+        pr: at(r, 'pr') === true,
+        rfq: text(at(r, 'rfq')),
+        poPrepared: at(r, 'po_prepared') === true,
+        status: a.status ?? '',
+        remarks: text(at(r, 'remarks')),
       })
     }
+  }
+  return out
+}
+
+/** Phase heading given to items paid from savings. */
+export const SAVINGS_PHASE = 'Programmed from savings'
+
+/**
+ * Rows of the Savings sheet, read like WFP lines so they reach the ORS, DV, PPMP and
+ * APP too. Each row is its own item. Empty when the sheet no longer has the
+ * template's columns.
+ */
+export function savingsLines(sheet: Sheet, name: string, ev: Evaluator): WfpLine[] {
+  const check = checkUpload('savings', sheet, name, ev)
+  if (check.kind !== 'template') return []
+  const headers = templateHeaders('savings')
+  const col = (header: string) => check.columns[headers.indexOf(header)]
+  const val = (r: number, header: string) => ev.value(name, r, col(header))
+  const out: WfpLine[] = []
+  for (let r = check.headerRow + 1; r < sheet.rows.length; r++) {
+    const item = text(val(r, 'Item / Activity'))
+    if (!item || TOTAL.test(item)) continue
+    out.push({
+      rowId: sheet.rows[r].id,
+      activity: item,
+      activityRowId: sheet.rows[r].id,
+      object: text(val(r, 'Object of Expenditure')),
+      budget: num(val(r, 'Amount from Savings')),
+      forObligation: num(val(r, 'Amount for Obligation')),
+      obligated: num(val(r, 'Total Obligation')),
+      po: text(val(r, 'PO No.')),
+      supplier: text(val(r, 'Supplier')),
+      particulars: text(val(r, 'Particulars')),
+      forDisbursement: num(val(r, 'For Disbursement')),
+      paid: val(r, 'Paid') === true,
+      phase: SAVINGS_PHASE,
+      sub: text(val(r, 'Source of Savings (WFP item)')),
+      plan: text(val(r, 'PPMP / APP')),
+      pr: val(r, 'PR Prepared') === true,
+      rfq: text(val(r, 'RFQ Status')),
+      poPrepared: val(r, 'PO Prepared') === true,
+      status: text(val(r, 'Status')),
+      remarks: text(val(r, 'Remarks')),
+      fromSavings: true,
+    })
   }
   return out
 }
@@ -86,7 +156,7 @@ export function wfpLines(sheet: Sheet, name: string, ev: Evaluator): WfpLine[] {
 export const OWNED: Record<ReflectKind, string[]> = {
   obligations: ['Payee', 'Particulars', 'Activity', 'Object of expenditure', 'Amount'],
   disbursements: ['Payee', 'Particulars', 'Gross amount'],
-  PPMP: ['General description', 'Estimated budget', 'Remarks'],
+  PPMP: ['Code', 'General description', 'Estimated budget', 'Remarks'],
   APP: ['Procurement project', 'MOOE', 'CO'],
 }
 
@@ -98,7 +168,11 @@ export interface ReflectItem {
 }
 
 /** The rows a sheet should have for the WFP as it is now. */
-export function reflectItems(kind: ReflectKind, lines: WfpLine[]): ReflectItem[] {
+export function reflectItems(
+  kind: ReflectKind,
+  lines: WfpLine[],
+  codes: readonly UacsCode[] = [],
+): ReflectItem[] {
   if (kind === 'obligations') {
     return lines
       .filter((l) => (l.supplier || l.po) && (l.forObligation > 0 || l.obligated > 0))
@@ -107,7 +181,7 @@ export function reflectItems(kind: ReflectKind, lines: WfpLine[]): ReflectItem[]
         values: {
           Payee: l.supplier,
           Particulars: [l.particulars, l.po && `PO ${l.po}`].filter(Boolean).join(' · '),
-          Activity: l.activity,
+          Activity: l.fromSavings ? `${l.activity} (from savings)` : l.activity,
           'Object of expenditure': l.object,
           Amount: l.forObligation || l.obligated,
         },
@@ -126,16 +200,16 @@ export function reflectItems(kind: ReflectKind, lines: WfpLine[]): ReflectItem[]
       }))
   }
   if (kind === 'PPMP') {
-    return lines
-      .filter((l) => l.budget > 0)
-      .map((l) => ({
-        key: l.rowId,
-        values: {
-          'General description': l.object,
-          'Estimated budget': l.budget,
-          Remarks: l.activity,
-        },
-      }))
+    // One row per general description; the activities it serves go in the remarks.
+    return ppmpGroups(lines, codes).map((g) => ({
+      key: g.key,
+      values: {
+        Code: g.code ?? '',
+        'General description': g.description,
+        'Estimated budget': g.budget,
+        Remarks: [...new Set(g.lines.map((l) => l.activity))].join('; '),
+      },
+    }))
   }
   // APP: one row per activity, split into capital outlay and the rest.
   const byActivity = new Map<string, { title: string; mooe: number; co: number }>()

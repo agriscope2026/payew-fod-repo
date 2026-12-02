@@ -63,63 +63,44 @@ export function AccomplishmentReport({ scope, programCode }: ReportProps) {
       exportAs={{ filename: 'accomplishment', sheet: 'Accomplishment' }}
       columns={[
         { key: 'program', label: 'Program', value: (r) => programCode(r.program_id) },
-        { key: 'code', label: 'Code', value: (r) => r.code },
+        { key: 'phase', label: 'Phase', value: (r) => r.phase ?? '' },
         {
           key: 'title',
           label: 'Activity',
           value: (r) => r.title,
           render: (r) => (
-            <Link to={`/activities/${r.id}?tab=progress`} className="font-medium hover:underline">
+            <Link to={`/activities/${r.id}`} className="font-medium hover:underline">
               {r.title}
             </Link>
           ),
         },
-        { key: 'target', label: 'Target qty', kind: 'int', value: (r) => r.target_quantity },
-        {
-          key: 'done',
-          label: 'Accomplished',
-          kind: 'int',
-          value: (r) => r.progress?.quantity_accomplished ?? null,
-        },
+        { key: 'target', label: 'Physical target', kind: 'int', value: (r) => r.target },
+        { key: 'done', label: 'Accomplished', kind: 'int', value: (r) => r.accomplished },
         {
           key: 'physical',
           label: 'Physical %',
           kind: 'pct',
-          value: (r) => (r.progress ? Number(r.progress.physical_pct) : null),
+          value: (r) =>
+            r.target && r.accomplished !== null
+              ? (Number(r.accomplished) / Number(r.target)) * 100
+              : null,
         },
-        {
-          key: 'asof',
-          label: 'Progress as of',
-          kind: 'date',
-          value: (r) => r.progress?.as_of_date ?? null,
-        },
-        {
-          key: 'budget',
-          label: 'Budget',
-          kind: 'money',
-          total: true,
-          value: (r) => Number(r.budget_amount ?? 0),
-        },
+        { key: 'budget', label: 'Budget', kind: 'money', total: true, value: (r) => r.budget },
         {
           key: 'obligated',
           label: 'Obligated',
           kind: 'money',
           total: true,
-          value: (r) => Number(r.fin?.obligated ?? 0),
+          value: (r) => r.obligated,
         },
         {
           key: 'disbursed',
           label: 'Disbursed',
           kind: 'money',
           total: true,
-          value: (r) => Number(r.fin?.disbursed ?? 0),
+          value: (r) => r.disbursed,
         },
-        {
-          key: 'util',
-          label: 'Utilization %',
-          kind: 'pct',
-          value: (r) => r.fin?.utilization_pct ?? null,
-        },
+        { key: 'util', label: 'Utilization %', kind: 'pct', value: (r) => r.utilization },
         {
           key: 'benef',
           label: 'Beneficiaries',
@@ -127,11 +108,17 @@ export function AccomplishmentReport({ scope, programCode }: ReportProps) {
           total: true,
           value: (r) => r.beneficiaries_count,
         },
+        { key: 'wfpStatus', label: 'Status (WFP)', value: (r) => r.wfpStatus ?? '' },
         {
           key: 'status',
-          label: 'Status',
+          label: 'Workflow',
           value: (r) => STATUS_LABEL[r.display_status] ?? r.display_status,
           render: (r) => <Status s={r.display_status} />,
+        },
+        {
+          key: 'source',
+          label: 'Figures from',
+          value: (r) => (r.inWfp ? 'WFP' : 'Records'),
         },
       ]}
     />

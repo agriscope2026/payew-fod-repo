@@ -3,6 +3,7 @@ import { formatPesoCompact } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { ActivityPhysicalRow, ActivityView } from '@/types/database'
 import { QUARTER_LABELS, quarters, sum, twelve } from '../physical'
+import { CardHeading } from '@/features/sheets/components/CardHeading'
 import { ActivityStatusBadge } from './ActivityStatusBadge'
 
 /** The activities as cards, grouped by WFP phase. Opening a card shows the activity. */
@@ -31,8 +32,11 @@ export function ActivityCards({
       {groups.map((g, i) => (
         <section key={`${g.phase}-${i}`} className="space-y-2">
           {g.phase && (
-            <h3 className="flex flex-wrap items-baseline gap-x-2 border-b pb-1 text-sm font-semibold">
-              {g.phase}
+            <h3 className="flex flex-wrap items-baseline gap-x-2 border-b pb-1">
+              <span className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
+                Phase
+              </span>
+              <span className="text-sm font-semibold">{g.phase}</span>
               <span className="text-muted-foreground text-xs font-normal">
                 {g.items.length} {g.items.length === 1 ? 'activity' : 'activities'}
               </span>
@@ -58,10 +62,18 @@ export function ActivityCards({
                     a.display_status === 'cancelled' && 'opacity-60',
                   )}
                 >
-                  <div>
-                    <p className="line-clamp-3 text-sm font-medium">{a.title}</p>
-                    <p className="text-muted-foreground mt-0.5 font-mono text-xs">{a.code}</p>
-                  </div>
+                  <CardHeading
+                    kicker={
+                      <>
+                        Activity
+                        <span className="text-muted-foreground font-mono font-normal normal-case">
+                          · {a.code}
+                        </span>
+                      </>
+                    }
+                    title={a.title}
+                    subtitle={unit ? `Unit: ${unit}` : undefined}
+                  />
                   <div className="flex flex-wrap items-center gap-1.5">
                     <ActivityStatusBadge status={a.display_status} />
                     {p?.wfp_status && <Badge variant="outline">{p.wfp_status}</Badge>}
