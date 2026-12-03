@@ -72,6 +72,7 @@ export const TUTORIALS: Tutorial[] = [
       'While writing a formula, click a tab name beside the formula bar (Insert from Savings) to select cells on that tab. The reference, such as Savings!D2:D9, goes into your formula.',
       'Inserting or deleting rows on one tab keeps the other tab’s formulas pointing at the same cells. A formula whose cell was deleted shows #REF!.',
       'Save stores every changed tab at once, and Discard drops the changes of every tab.',
+      'Full screen (beside the tabs at the bottom) gives the workbook the whole screen; Exit full screen or Esc returns. On phones and tablets the workbook opens with an “Open in full screen” button in the middle: the sheet is used in full screen there.',
       'Exporting the WFP gives one Excel file with the WFP and Savings tabs, and the formulas between them keep working in Excel.',
     ],
     tips: [

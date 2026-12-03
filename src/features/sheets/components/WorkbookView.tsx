@@ -1,5 +1,6 @@
-import { FileSpreadsheetIcon } from 'lucide-react'
-import { useCallback, type ReactNode } from 'react'
+import { FileSpreadsheetIcon, Maximize2Icon, Minimize2Icon } from 'lucide-react'
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { FiscalYearRow } from '@/types/database'
 import { useFinanceSheets } from '../api'
@@ -64,16 +65,60 @@ export function WorkbookView({
   const shared = useOpenWorkbook()
   const own = useWorkbookFallback(program, fiscalYear, !shared)
   const workbook = shared ?? own
+  const { full, enter, exit } = useFullScreen()
+  // On a small screen the sheet is only usable at full size: it opens there first.
+  const small = useSmallScreen()
+  const locked = small && !full
 
   return (
-    <div>
-      <FinanceSheetView
-        key={active}
-        program={program}
-        fiscalYear={fiscalYear}
-        kind={active}
-        workbook={workbook}
-      />
+    <div
+      data-fit-root={full ? 'full' : undefined}
+      className={cn(
+        full && 'bg-background fixed inset-0 z-40 flex flex-col overflow-auto p-2 sm:p-4',
+      )}
+    >
+      {full && (
+        <div className="mb-2 flex items-center gap-2">
+          <p className="min-w-0 flex-1 truncate text-sm font-semibold">
+            {program.code} · {fiscalYear.label} · {TAB_LABEL[active]}
+          </p>
+          <Button size="sm" variant="outline" onClick={exit}>
+            <Minimize2Icon /> Exit full screen
+          </Button>
+        </div>
+      )}
+      <div className="relative">
+        <div
+          inert={locked}
+          aria-hidden={locked || undefined}
+          className={cn(locked && 'max-h-[60vh] overflow-hidden opacity-40 blur-[1px] select-none')}
+        >
+          <FinanceSheetView
+            key={active}
+            program={program}
+            fiscalYear={fiscalYear}
+            kind={active}
+            workbook={workbook}
+          />
+        </div>
+        {locked && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center p-4">
+            <div className="bg-card max-w-sm rounded-xl border p-5 text-center shadow-lg">
+              <Maximize2Icon className="text-primary mx-auto size-8" />
+              <p className="mt-2 text-base font-semibold">
+                Open the {TAB_LABEL[active]} in full screen
+              </p>
+              <p className="text-muted-foreground mt-1 text-sm">
+                The sheet is too wide for this screen. Full screen gives it the whole screen for
+                viewing and editing.
+              </p>
+              <Button size="lg" className="mt-4 w-full" onClick={enter}>
+                <Maximize2Icon /> Open in full screen
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
       <div
         role="tablist"
         aria-label="Sheets in this workbook"
@@ -108,13 +153,74 @@ export function WorkbookView({
             </button>
           )
         })}
-        <p className="text-muted-foreground ml-auto self-center text-xs">
+        <p className="text-muted-foreground ml-auto hidden self-center text-xs xl:block">
           Formulas can use the other tabs, e.g. <code>=SUM(Savings!D:D)</code>. One Save keeps every
           tab.
         </p>
+        {!full && !small && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto self-center xl:ml-2"
+            onClick={enter}
+          >
+            <Maximize2Icon /> Full screen
+          </Button>
+        )}
       </div>
     </div>
   )
+}
+
+const SMALL = '(max-width: 1023px)'
+const subscribeSmall = (change: () => void) => {
+  const mq = window.matchMedia(SMALL)
+  mq.addEventListener('change', change)
+  return () => mq.removeEventListener('change', change)
+}
+/** Screens narrower than a laptop (phones, tablets, small windows). */
+function useSmallScreen() {
+  return useSyncExternalStore(
+    subscribeSmall,
+    () => window.matchMedia(SMALL).matches,
+    () => false,
+  )
+}
+
+/**
+ * Full screen: the workbook covers the page (above the sidebar and header, below
+ * dialogs), and the browser goes full screen where it can. The whole page goes full
+ * screen, not the workbook alone, so dialogs and dropdowns still show.
+ */
+function useFullScreen() {
+  const [full, setFull] = useState(false)
+  const enter = useCallback(() => {
+    setFull(true)
+    void document.documentElement.requestFullscreen?.().catch(() => {})
+  }, [])
+  const exit = useCallback(() => {
+    setFull(false)
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+  }, [])
+  useEffect(() => {
+    if (!full) return
+    // Leaving the browser's full screen (Esc) leaves ours too.
+    const onChange = () => {
+      if (!document.fullscreenElement) setFull(false)
+    }
+    document.addEventListener('fullscreenchange', onChange)
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    // The grid sizes itself to its new room.
+    const frame = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange)
+      document.body.style.overflow = overflow
+      cancelAnimationFrame(frame)
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
+    }
+  }, [full])
+  return { full, enter, exit }
 }
 
 /** A workbook of its own, when no WorkbookProvider is around. */

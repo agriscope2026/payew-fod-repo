@@ -195,6 +195,7 @@ The Work and Financial Plan is the one place money is typed. Everything else fol
 - **Activities (Physical).** WFP rows with a project title and a unit of measure become activities (`sync_wfp_activities`), with monthly targets and accomplishments (BED 2) and the WFP's budget, obligated, disbursed, phase and status. Uploading the WFP again re-links them by title.
 - **Uploads** must have the template's columns (or the DA-CAR AWFP form, which is converted). They open as a draft to clean up, then *Finalize*. The last 30 versions are kept.
 - **Concurrent saves.** Sheets carry a version. When someone else saved first, PAYEW merges the two versions cell by cell (`mergeSheets`) and saves again; it stops only when both changed the same cell, or both added or removed rows.
+- **Full screen.** The workbook can take the whole screen (browser full screen plus an overlay above the app's sidebar and header; dialogs still show). Below 1024 px wide it must be opened in full screen before it can be viewed or edited.
 - **Export** writes a DA-branded workbook: letterhead with the DA-RFO-CAR logo, dropdown and checkbox validations, hidden rows and columns, phases as Excel groups, and formulas between the WFP and Savings tabs kept live.
 
 The Phase 7 record-based finance (package Financial Tracker, ORS/DV forms, warn/block validations, payables, savings confirmations, finance reminders) is no longer reachable from the menus; its tables, RPCs and reminders are still installed.

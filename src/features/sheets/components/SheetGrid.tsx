@@ -282,14 +282,19 @@ export function SheetGrid({
     if (!fit || !el) return
     const main = el.closest('main') ?? document.body
     const measure = () => {
+      // In full screen the workbook is fixed to the window: measure inside it.
+      const full = el.closest<HTMLElement>('[data-fit-root]')
+      const root = full ?? main
       const box = el.getBoundingClientRect()
-      const top = box.top + window.scrollY
+      const top = full
+        ? box.top - full.getBoundingClientRect().top + full.scrollTop
+        : box.top + window.scrollY
       let contentBottom = box.bottom
-      for (const child of Array.from(main.children))
+      for (const child of Array.from(root.children))
         contentBottom = Math.max(contentBottom, child.getBoundingClientRect().bottom)
-      const padding = parseFloat(getComputedStyle(main).paddingBottom) || 0
+      const padding = parseFloat(getComputedStyle(root).paddingBottom) || 0
       const below = contentBottom - box.bottom + padding
-      const next = Math.max(320, Math.floor(window.innerHeight - top - below))
+      const next = Math.max(full ? 200 : 320, Math.floor(window.innerHeight - top - below))
       setFitHeight((old) => (old === next ? old : next))
     }
     measure()

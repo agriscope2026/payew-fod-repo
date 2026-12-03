@@ -225,3 +225,10 @@ disbursed, phase, status) and the monthly targets and accomplishments of Activit
 column letters are highlighted, and the grid sizes itself to the window so its bottom
 scrollbar and totals are always on screen. `IFERROR`/`IFNA` now catch errors raised while
 evaluating their argument (e.g. a missing sheet).
+
+**Full screen (2026-12-03).** The WFP workbook has a *Full screen* button. It puts the whole
+page in the browser's full screen (not the workbook element, so dialogs, dropdowns and menus
+rendered in portals still show) and lays the workbook over the app's sidebar and header; the
+grid re-measures its room inside it. Leaving the browser's full screen (Esc) leaves it too.
+On screens narrower than 1024 px the workbook is shown dimmed and inert behind a centred
+*Open in full screen* button, so it is only viewed and edited at full size.
